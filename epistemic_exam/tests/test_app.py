@@ -25,11 +25,6 @@ def test_scoring():
         assert abs(best / 100 - p) <= 0.025 + 1e-9
 
 
-def test_bonus():
-    assert [logic.bonus(9, 9 - d) for d in range(5)] == [100, 90, 60, 10, 0]
-    assert logic.bonus(0, 12) == 0
-
-
 def test_schedule():
     active = logic.active_questions(app.BANK)
     seen = set()
@@ -62,11 +57,8 @@ def test_summary():
     assert summary['overestimated'] and not summary['underestimated']
     assert summary['points'] == 96 - 224 + 64 + 0
     assert logic.summarize([])['n'] == 0
-    assert logic.summarize([])['gain'] == 0
-    # Без обрезки шкалы выигрыш от сдвига равен 400 * OC^2 на вопрос.
-    rows = [(70, 1), (75, 0), (80, 1), (70, 0)]
-    oc = 0.2375
-    assert abs(logic.recalibration_gain(rows) - round(4 * 400 * oc**2)) <= 1
+    assert logic.summarize([])['gain'] == '0'
+    assert logic.recalibration_gain([(70, 1), (70, 1)]) == 72
 
 
 def test_comprehension_answers():
@@ -75,7 +67,6 @@ def test_comprehension_answers():
     assert answers['comp_1'] == logic.score(80, True)
     assert answers['comp_2'] == logic.score(80, False)
     assert answers['comp_4'] == 50 and logic.score(50, True) == logic.score(50, False) == 0
-    assert answers['comp_5'] == logic.bonus(9, 7)
     assert tests_answers() == answers
 
 
@@ -94,7 +85,6 @@ def test_full_run(export_path=None):
         harness.play_participant(participant, on_render)
 
     assert seen_pages['Question'] == 24 * 36
-    assert seen_pages['BlockEstimate'] == 24 * 3
     feedback = sum(p.treatment == 'feedback' for p in participants)
     assert feedback == 12
     assert seen_pages['BlockFeedback'] == feedback * 2
@@ -104,8 +94,7 @@ def test_full_run(export_path=None):
     for participant in participants:
         last = participant.players[-1]
         points = sum(p.points for p in participant.players)
-        bonus = sum(p.estimate_bonus for p in participant.players)
-        assert last.total_points == max(0, logic.ENDOWMENT + points + bonus)
+        assert last.total_points == max(0, logic.ENDOWMENT + points)
         assert float(last.payoff) == last.total_points
         assert all(float(p.payoff) == 0 for p in participant.players[:-1])
 

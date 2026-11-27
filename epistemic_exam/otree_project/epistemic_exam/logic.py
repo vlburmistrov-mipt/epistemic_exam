@@ -13,7 +13,7 @@ NUM_BLOCKS = 3
 PER_DIFFICULTY_PER_BLOCK = 4
 QUESTIONS_PER_BLOCK = PER_DIFFICULTY_PER_BLOCK * len(DIFFICULTIES)
 NUM_QUESTIONS = NUM_BLOCKS * QUESTIONS_PER_BLOCK
-ENDOWMENT = 100 * NUM_QUESTIONS  # 3600: см. раздел 5.4 текста проекта
+ENDOWMENT = 100 * NUM_QUESTIONS  # 3600 очков
 
 BANDS = ((50, 60), (65, 75), (80, 90), (95, 100))
 
@@ -24,11 +24,6 @@ def score(confidence, correct):
         raise ValueError(f'недопустимая уверенность: {confidence}')
     miss = 100 - confidence if correct else confidence
     return 100 - miss * miss // 25
-
-
-def bonus(estimate, actual):
-    """Бонус за оценку числа верных ответов в блоке (не ниже нуля)."""
-    return max(0, 100 - 10 * (estimate - actual) ** 2)
 
 
 def load_bank(path):
@@ -110,14 +105,11 @@ def recalibration_gain(rows):
     accuracy = 100 * sum(y for _, y in rows) / len(rows)
     delta = mean_conf - accuracy
 
-    def exact(c, y):
-        miss = 100 - c if y else c
-        return 100 - miss * miss / 25
-
-    gain = sum(
-        exact(min(100, max(50, c - delta)), y) - exact(c, y) for c, y in rows
+    # Один и тот же сдвиг для всех ответов с шагом реальной шкалы.
+    shift = 5 * round(delta / 5)
+    return sum(
+        score(min(100, max(50, c - shift)), y) - score(c, y) for c, y in rows
     )
-    return max(0, round(gain))
 
 
 def summarize(rows):
@@ -152,7 +144,7 @@ def summarize(rows):
         overestimated=mean_conf - accuracy >= 0.5,
         underestimated=mean_conf - accuracy <= -0.5,
         points=sum(score(c, y) for c, y in rows),
-        gain=recalibration_gain(rows),
+        gain=signed(recalibration_gain(rows)),
         bands=bands,
     )
 

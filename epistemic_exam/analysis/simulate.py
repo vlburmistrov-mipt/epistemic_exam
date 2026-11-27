@@ -2,7 +2,7 @@
 
 Нужны для двух целей: проверить скрипт анализа до реального эксперимента и
 оценить мощность тестов. Это НЕ результаты эксперимента. Все величины эффектов
-ниже являются предположениями, их обоснование дано в разделе 5.6 текста проекта.
+ниже являются предположениями, их обоснование дано в разделе о мощности.
 """
 import random
 import sys
@@ -26,15 +26,13 @@ ABILITY_SD = 5.0       # разброс способностей участни�
 BIAS_SD = 7.0          # устойчивые различия в уверенности между участниками
 NOISE_SD = 10.0        # шум уверенности внутри участника
 RESOLUTION = 4.0       # насколько уверенность выше при верном ответе
-ESTIMATE_NOISE = 1.0   # шум оценки числа верных ответов, в вопросах
 
 
-def simulate_export(n, seed, effect=1.0, feedback_effect=5.0, frequency_gap=10.0):
+def simulate_export(n, seed, effect=1.0, feedback_effect=5.0):
     """Возвращает таблицу с теми же столбцами, что и custom_export приложения.
 
     effect          множитель при превышении уверенности над точностью;
     feedback_effect снижение уверенности под влиянием сводки, п.п.;
-    frequency_gap   насколько оценка числа верных ответов ниже средней уверенности, п.п.
     """
     rng = np.random.default_rng(seed)
     py_rng = random.Random(seed)
@@ -49,9 +47,7 @@ def simulate_export(n, seed, effect=1.0, feedback_effect=5.0, frequency_gap=10.0
         treatment = treatments[i]
         ability = rng.normal(0, ABILITY_SD)
         bias = rng.normal(0, BIAS_SD)
-        risk = int(rng.integers(0, 11))
         total = logic.ENDOWMENT
-        block_conf, block_correct = [], 0
         participant_rows = []
         for r, item in enumerate(logic.build_schedule(ACTIVE, py_rng), start=1):
             kind = difficulty[item['q_id']]
@@ -71,17 +67,6 @@ def simulate_export(n, seed, effect=1.0, feedback_effect=5.0, frequency_gap=10.0
             confidence = int(np.clip(5 * round(latent / 5), 50, 100))
             points = logic.score(confidence, correct == 1)
             total += points
-            block_conf.append(confidence)
-            block_correct += correct
-            estimate = actual = None
-            bonus = 0
-            if item['position'] == logic.QUESTIONS_PER_BLOCK:
-                raw = logic.QUESTIONS_PER_BLOCK * (np.mean(block_conf) - frequency_gap) / 100
-                estimate = int(np.clip(round(raw + rng.normal(0, ESTIMATE_NOISE)), 0, 12))
-                actual = block_correct
-                bonus = logic.bonus(estimate, actual)
-                total += bonus
-                block_conf, block_correct = [], 0
             participant_rows.append(
                 dict(
                     session_code='synthetic',
@@ -100,13 +85,7 @@ def simulate_export(n, seed, effect=1.0, feedback_effect=5.0, frequency_gap=10.0
                     points=points,
                     rt_ms=int(rng.integers(3000, 25000)),
                     blur_count=0,
-                    estimate=estimate,
-                    actual_correct=actual,
-                    estimate_bonus=bonus,
                     comp_errors=0,
-                    gender='na',
-                    study_year=3,
-                    risk=risk,
                     used_help=0,
                     total_points=None,
                 )

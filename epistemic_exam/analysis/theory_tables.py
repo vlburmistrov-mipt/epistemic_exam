@@ -104,18 +104,6 @@ def scenario_table():
     return results
 
 
-def bonus_optimum():
-    """Какая оценка числа верных ответов максимизирует средний бонус при k ~ Bin(12, p)."""
-    n = logic.QUESTIONS_PER_BLOCK
-    k = np.arange(n + 1)
-    rows = []
-    for p in (0.4, 0.5, 0.6, 0.7, 0.8, 0.9):
-        pmf = stats.binom.pmf(k, n, p)
-        expected = [sum(pmf[i] * logic.bonus(e, i) for i in k) for e in k]
-        rows.append((p, n * p, int(np.argmax(expected)), max(expected)))
-    return rows
-
-
 def bank_table():
     """Банк вопросов для приложения А текста проекта (из того же файла, что и в приложении)."""
     bank = logic.load_bank(ROOT / 'otree_project' / 'epistemic_exam' / 'questions.csv')
@@ -179,10 +167,5 @@ def main():
     print('Сценарии (название, E[S], итог, СО, вероятность итога < 0):')
     for row in scenario_table():
         print(' ', row[0], round(row[1], 1), round(row[2]), round(row[3]), f'{row[4]:.2e}')
-    print('Оптимальная оценка числа верных ответов (p, 12p, оптимум, средний бонус):')
-    for p, mean, best, value in bonus_optimum():
-        print(' ', p, round(mean, 1), best, round(value, 1))
-
-
 if __name__ == '__main__':
     main()

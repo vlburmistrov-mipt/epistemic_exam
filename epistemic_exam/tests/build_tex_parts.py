@@ -36,9 +36,9 @@ class ToLatex(HTMLParser):
         if tag == 'i':
             self.handle_data(r'\emph{')
         elif tag == 'ol':
-            self.out.append(r'\begin{enumerate}[nosep]')
+            self.out.append(r'\begin{enumerate}')
         elif tag == 'ul':
-            self.out.append(r'\begin{itemize}[nosep]')
+            self.out.append(r'\begin{itemize}')
         elif tag == 'table':
             self.rows = []
         elif tag == 'tr':
@@ -95,14 +95,13 @@ def main():
     parser.feed(html)
     (OUT / 'instructions.tex').write_text('\n'.join(parser.out) + '\n', encoding='utf-8')
 
-    lines = [r'\begin{enumerate}[leftmargin=*]']
+    lines = [r'\begin{enumerate}']
     shown = {
         'comp_3': '70\\%',
         'comp_4': '50\\%',
         'comp_6': 'нет',
         'comp_1': '84',
         'comp_2': '$-156$',
-        'comp_5': '60',
     }
     for name in app.COMPREHENSION:
         label = tex(type(player).__dict__[name].props['label'])

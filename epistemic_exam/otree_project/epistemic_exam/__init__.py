@@ -35,7 +35,6 @@ COMPREHENSION = dict(
     comp_2=(-156, 'Неверно. Ответ неверный: 100 − 80² / 25 = −156.'),
     comp_3=(70, 'Неверно. В среднем выгоднее всего указывать свою настоящую вероятность.'),
     comp_4=(50, 'Неверно. При уверенности 50% очки равны 0 при любом исходе.'),
-    comp_5=(60, 'Неверно. Ошибка в оценке равна 2, поэтому бонус равен 100 − 10 · 2² = 60.'),
     comp_6=(0, 'Неверно. Выплата зависит только от ваших ответов.'),
 )
 
@@ -70,15 +69,6 @@ class Player(BasePlayer):
     is_correct = models.IntegerField(initial=0)
     points = models.IntegerField(initial=0)
 
-    # Оценка числа верных ответов после блока.
-    estimate = models.IntegerField(
-        min=0,
-        max=C.QUESTIONS_PER_BLOCK,
-        label=f'На сколько из {C.QUESTIONS_PER_BLOCK} вопросов этого блока вы ответили верно?',
-    )
-    actual_correct = models.IntegerField(blank=True)
-    estimate_bonus = models.IntegerField(initial=0)
-
     # Контрольные вопросы.
     comp_1 = models.IntegerField(
         min=-1000,
@@ -100,11 +90,6 @@ class Player(BasePlayer):
         widget=widgets.RadioSelect,
         label='Вы не знаете ответа и выбираете наугад. Какая уверенность гарантирует 0 очков при любом исходе?',
     )
-    comp_5 = models.IntegerField(
-        min=0,
-        max=100,
-        label='После блока вы оценили, что ответили верно на 9 вопросов, а на самом деле верных ответов 7. Какой бонус вы получите за оценку?',
-    )
     comp_6 = models.IntegerField(
         choices=[[1, 'Да'], [0, 'Нет']],
         widget=widgets.RadioSelect,
@@ -113,27 +98,6 @@ class Player(BasePlayer):
     comp_errors = models.IntegerField(initial=0)
 
     # Анкета.
-    gender = models.StringField(
-        choices=[['f', 'Женский'], ['m', 'Мужской'], ['na', 'Не хочу указывать']],
-        widget=widgets.RadioSelect,
-        label='Пол',
-    )
-    study_year = models.IntegerField(
-        choices=[
-            [1, '1 курс'],
-            [2, '2 курс'],
-            [3, '3 курс'],
-            [4, '4 курс'],
-            [5, 'Магистратура'],
-            [6, 'Другое'],
-        ],
-        label='Курс обучения',
-    )
-    risk = models.IntegerField(
-        choices=list(range(0, 11)),
-        widget=widgets.RadioSelectHorizontal,
-        label='Насколько вы в целом готовы идти на риск? 0 — совсем не готов(а), 10 — полностью готов(а).',
-    )
     used_help = models.IntegerField(
         choices=[[0, 'Нет'], [1, 'Да']],
         widget=widgets.RadioSelect,
@@ -196,7 +160,7 @@ def scoring_table():
 
 def set_final_payoff(player: Player):
     rounds = player.in_all_rounds()
-    total = C.ENDOWMENT + sum(p.points + p.estimate_bonus for p in rounds)
+    total = C.ENDOWMENT + sum(p.points for p in rounds)
     player.total_points = max(0, total)
     player.payoff = cu(player.total_points)
 
@@ -277,22 +241,6 @@ class Question(Page):
         player.points = logic.score(confidence, player.is_correct == 1)
 
 
-class BlockEstimate(Page):
-    form_model = 'player'
-    form_fields = ['estimate']
-
-    @staticmethod
-    def is_displayed(player: Player):
-        return is_block_end(player)
-
-    @staticmethod
-    def before_next_page(player: Player, timeout_happened):
-        player.actual_correct = sum(p.is_correct for p in block_rounds(player))
-        player.estimate_bonus = logic.bonus(player.estimate, player.actual_correct)
-        if player.round_number == C.NUM_ROUNDS:
-            set_final_payoff(player)
-
-
 class BlockFeedback(Page):
     timeout_seconds = C.TIME_BETWEEN_BLOCKS
     timer_text = 'Следующий блок начнётся через:'
@@ -325,11 +273,15 @@ class BlockPause(Page):
 
 class Survey(Page):
     form_model = 'player'
-    form_fields = ['gender', 'study_year', 'risk', 'used_help']
+    form_fields = ['used_help']
 
     @staticmethod
     def is_displayed(player: Player):
         return player.round_number == C.NUM_ROUNDS
+
+    @staticmethod
+    def before_next_page(player: Player, timeout_happened):
+        set_final_payoff(player)
 
 
 class Results(Page):
@@ -342,9 +294,7 @@ class Results(Page):
         rounds = player.in_all_rounds()
         return dict(
             summary=logic.summarize(answered_rows(rounds)),
-            question_points=sum(p.points for p in rounds),
             question_points_signed=logic.signed(sum(p.points for p in rounds)),
-            bonus_points=sum(p.estimate_bonus for p in rounds),
             money=player.participant.payoff_plus_participation_fee(),
         )
 
@@ -353,7 +303,6 @@ page_sequence = [
     Intro,
     Comprehension,
     Question,
-    BlockEstimate,
     BlockFeedback,
     BlockPause,
     Survey,
@@ -413,13 +362,7 @@ EXPORT_HEADER = [
     'points',
     'rt_ms',
     'blur_count',
-    'estimate',
-    'actual_correct',
-    'estimate_bonus',
     'comp_errors',
-    'gender',
-    'study_year',
-    'risk',
     'used_help',
     'total_points',
 ]
@@ -447,13 +390,7 @@ def custom_export(players):
             player.points,
             maybe('rt_ms'),
             maybe('blur_count'),
-            maybe('estimate'),
-            maybe('actual_correct'),
-            player.estimate_bonus,
             player.comp_errors,
-            maybe('gender'),
-            maybe('study_year'),
-            maybe('risk'),
             maybe('used_help'),
             maybe('total_points'),
         ]

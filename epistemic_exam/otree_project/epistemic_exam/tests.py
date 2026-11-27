@@ -13,14 +13,13 @@ from . import (
     Comprehension,
     Intro,
     Question,
-    BlockEstimate,
     BlockFeedback,
     BlockPause,
     Survey,
     logic,
 )
 
-RIGHT_ANSWERS = dict(comp_1=84, comp_2=-156, comp_3=70, comp_4=50, comp_5=60, comp_6=0)
+RIGHT_ANSWERS = dict(comp_1=84, comp_2=-156, comp_3=70, comp_4=50, comp_6=0)
 # Вероятность верного ответа по типам вопросов.
 ACCURACY = dict(easy=0.85, hard=0.6, trick=0.35)
 # Базовая уверенность по типам вопросов для трёх типов поведения.
@@ -64,14 +63,6 @@ class PlayerBot(Bot):
             expect(self.player.points, logic.score(confidence, is_right))
 
         if self.player.position == C.QUESTIONS_PER_BLOCK:
-            estimate = random.randint(4, 9)
-            yield BlockEstimate, dict(estimate=estimate)
-            rounds = self.player.in_rounds(
-                self.round_number - C.QUESTIONS_PER_BLOCK + 1, self.round_number
-            )
-            actual = sum(p.is_correct for p in rounds)
-            expect(self.player.actual_correct, actual)
-            expect(self.player.estimate_bonus, logic.bonus(estimate, actual))
             if self.player.block < C.NUM_BLOCKS:
                 if self.player.participant.treatment == 'feedback':
                     yield BlockFeedback
@@ -79,8 +70,8 @@ class PlayerBot(Bot):
                     yield BlockPause
 
         if self.round_number == C.NUM_ROUNDS:
+            yield Survey, dict(used_help=0)
             rounds = self.player.in_all_rounds()
-            total = C.ENDOWMENT + sum(p.points + p.estimate_bonus for p in rounds)
+            total = C.ENDOWMENT + sum(p.points for p in rounds)
             expect(self.player.total_points, max(0, total))
             expect(self.player.payoff, max(0, total))
-            yield Survey, dict(gender='na', study_year=3, risk=5, used_help=0)

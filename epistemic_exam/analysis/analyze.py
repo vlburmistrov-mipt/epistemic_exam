@@ -1,11 +1,4 @@
-"""Анализ данных эпистемического экзамена.
-
-Запуск:
-    python analysis/analyze.py путь/к/custom_export.csv --out results
-
-Вход: файл из вкладки Data → Custom export в oTree. На выходе отчёт results.md
-и рисунки. Гипотезы и тесты описаны в разделе 9 текста проекта.
-"""
+"""Отчёт из Custom export oTree. Одна независимая единица анализа — участник."""
 import argparse
 from pathlib import Path
 
@@ -13,214 +6,67 @@ import numpy as np
 import pandas as pd
 from scipy import stats
 
-PRIMARY = ['H1', 'H2a', 'H2b', 'H3', 'H4']
 TYPE_NAMES = {'easy': 'Лёгкие', 'hard': 'Трудные', 'trick': 'С подвохом'}
-QUESTIONS_PER_BLOCK = 12
-SERIES = ('#2a78d6', '#eb6834', '#1baf7a')  # цвета рядов в фиксированном порядке
+SERIES = ('#2a78d6', '#eb6834', '#1baf7a')
 
 
 def load(path):
-    df = pd.read_csv(path)
-    finished = df.loc[df['total_points'].notna(), 'participant_code'].unique()
-    return df[df['participant_code'].isin(finished)].copy()
-
-
-def subject_means(answered):
-    """Средняя уверенность и точность участника в процентах."""
-    grouped = answered.groupby('participant_code')
-    return pd.DataFrame(
-        {
-            'conf': grouped['confidence'].mean(),
-            'acc': 100 * grouped['is_correct'].mean(),
-        }
-    )
-
-
-def oc_of(answered):
-    means = subject_means(answered)
-    return means['conf'] - means['acc']
-
-
-def one_sided_wilcoxon(values):
-    values = np.asarray(values, dtype=float)
-    values = values[~np.isnan(values)]
-    if len(values) == 0 or np.all(values == 0):
-        return 1.0
-    return float(stats.wilcoxon(values, alternative='greater').pvalue)
-
-
-def holm(pvalues):
-    """Поправка Холма: словарь {название: p} в словарь скорректированных p."""
-    ordered = sorted(pvalues.items(), key=lambda kv: kv[1])
-    adjusted, running = {}, 0.0
-    for rank, (name, p) in enumerate(ordered):
-        running = max(running, (len(ordered) - rank) * p)
-        adjusted[name] = min(1.0, running)
-    return adjusted
+    return pd.read_csv(path)
 
 
 def primary_statistics(df):
-    """Статистики гипотез на уровне участника.
+    answers = df[df.answered.eq(1)].copy()
+    answers['gap'] = answers.confidence - 100 * answers.is_correct
+    baseline = answers[answers.block.eq(1) & answers.difficulty.isin(['easy', 'hard'])]
+    by_type = baseline.pivot_table(index='participant_code', columns='difficulty', values='gap')
+    by_type = by_type.reindex(columns=['easy', 'hard'])
+    later = answers[answers.block.gt(1)].groupby(['treatment', 'participant_code']).gap.mean().abs()
+    conditions = later.index.get_level_values('treatment')
+    return {
+        'H1': (baseline.groupby('participant_code').gap.mean(),),
+        'H2': ((by_type.hard - by_type.easy).dropna(),),
+        'H3': (later[conditions == 'feedback'], later[conditions == 'control']),
+    }
 
-    H3 сравнивает изменение уверенности, а не OC: точность от сводки в блоке
-    не зависит, а случайный шум у неё намного больше (см. раздел 5.6).
-    """
-    a = df[df['answered'] == 1]
-    oc_core = oc_of(a[a['difficulty'].isin(['easy', 'hard'])])
-    oc_easy = oc_of(a[a['difficulty'] == 'easy'])
-    oc_hard = oc_of(a[a['difficulty'] == 'hard'])
-    oc_trick = oc_of(a[a['difficulty'] == 'trick'])
 
-    first = subject_means(a[a['block'] == 1])
-    later = subject_means(a[a['block'] > 1])
-    treatment = a.groupby('participant_code')['treatment'].first()
-    points = a.assign(period=np.where(a['block'] == 1, 'first', 'later')).pivot_table(
-        index='participant_code', columns='period', values='points', aggfunc='mean'
+def mean_test(samples, alternative):
+    """Среднее или разность средних, двусторонний 95% ДИ и односторонний p."""
+    means = [sample.mean() for sample in samples]
+    effect = means[0] if len(samples) == 1 else means[0] - means[1]
+    missing = (effect, np.nan, np.nan, np.nan)
+    if any(len(sample) < 2 for sample in samples):
+        return missing
+    variance_terms = [sample.var() / len(sample) for sample in samples]
+    variance = sum(variance_terms)
+    if variance == 0:
+        return missing
+    degrees = variance**2 / sum(
+        term**2 / (len(sample) - 1) for term, sample in zip(variance_terms, samples)
     )
-    change = pd.DataFrame(
-        {
-            'conf': later['conf'] - first['conf'],
-            'acc': later['acc'] - first['acc'],
-            'abs_oc': (later['conf'] - later['acc']).abs() - (first['conf'] - first['acc']).abs(),
-            'points': points['later'] - points['first'],
-            'treatment': treatment,
-        }
-    ).dropna(subset=['conf'])
-    change['oc'] = change['conf'] - change['acc']
-
-    estimates = df[(df['block'] == 1) & df['estimate'].notna()].set_index('participant_code')
-    local_global = first['conf'] - 100 * estimates['estimate'] / QUESTIONS_PER_BLOCK
-    return dict(
-        H1=oc_core,
-        H2a=(oc_hard - oc_easy).dropna(),
-        H2b=(oc_trick - oc_hard).dropna(),
-        H3=change,
-        H4=local_global.dropna(),
-    )
+    se = np.sqrt(variance)
+    margin = stats.t.ppf(0.975, degrees) * se
+    statistic = effect / se
+    p = stats.t.cdf(statistic, degrees) if alternative == 'less' else stats.t.sf(statistic, degrees)
+    return effect, effect - margin, effect + margin, p
 
 
-def primary_pvalues(statistics):
-    change = statistics['H3']
-    feedback = change.loc[change['treatment'] == 'feedback', 'conf']
-    control = change.loc[change['treatment'] == 'control', 'conf']
-    if len(feedback) and len(control):
-        h3 = float(stats.mannwhitneyu(feedback, control, alternative='less').pvalue)
-    else:
-        h3 = 1.0
-    return dict(
-        H1=one_sided_wilcoxon(statistics['H1']),
-        H2a=one_sided_wilcoxon(statistics['H2a']),
-        H2b=one_sided_wilcoxon(statistics['H2b']),
-        H3=h3,
-        H4=one_sided_wilcoxon(statistics['H4']),
-    )
-
-
-def bootstrap_ci(values, seed=1, reps=5000):
-    values = np.asarray(values, dtype=float)
-    rng = np.random.default_rng(seed)
-    means = rng.choice(values, size=(reps, len(values)), replace=True).mean(axis=1)
-    return np.percentile(means, [2.5, 97.5])
-
-
-def bootstrap_diff_ci(a, b, seed=1, reps=5000):
-    a, b = np.asarray(a, dtype=float), np.asarray(b, dtype=float)
-    rng = np.random.default_rng(seed)
-    left = rng.choice(a, size=(reps, len(a)), replace=True).mean(axis=1)
-    right = rng.choice(b, size=(reps, len(b)), replace=True).mean(axis=1)
-    return np.percentile(left - right, [2.5, 97.5])
-
-
-def difficulty_table(df):
-    a = df[df['answered'] == 1]
-    rows = []
-    for kind in TYPE_NAMES:
-        part = a[a['difficulty'] == kind]
-        rows.append(
-            dict(
-                type=TYPE_NAMES[kind],
-                answers=len(part),
-                confidence=part['confidence'].mean(),
-                accuracy=100 * part['is_correct'].mean(),
-                oc=part['confidence'].mean() - 100 * part['is_correct'].mean(),
-            )
-        )
-    return pd.DataFrame(rows)
-
-
-def item_table(df):
-    """Точность и связь уверенности с верностью по каждому вопросу."""
-    a = df[df['answered'] == 1]
-    rows = []
-    for (q_id, kind), part in a.groupby(['q_id', 'difficulty']):
-        right = part.loc[part['is_correct'] == 1, 'confidence']
-        wrong = part.loc[part['is_correct'] == 0, 'confidence']
-        rows.append(
-            dict(
-                q_id=q_id,
-                difficulty=kind,
-                answers=len(part),
-                accuracy=100 * part['is_correct'].mean(),
-                confidence=part['confidence'].mean(),
-                conf_right=right.mean() if len(right) else np.nan,
-                conf_wrong=wrong.mean() if len(wrong) else np.nan,
-            )
-        )
-    table = pd.DataFrame(rows)
-    table['right_minus_wrong'] = table['conf_right'] - table['conf_wrong']
-    return table
-
-
-def resolution_by_type(items):
-    """Выше ли уверенность у верных ответов: тест по вопросам внутри типа."""
-    rows = []
-    for kind in TYPE_NAMES:
-        diffs = items.loc[items['difficulty'] == kind, 'right_minus_wrong'].dropna()
-        p = float('nan')
-        if len(diffs) and not np.all(diffs == 0):
-            p = float(stats.wilcoxon(diffs).pvalue)
-        rows.append(
-            dict(type=TYPE_NAMES[kind], items=len(diffs), right_minus_wrong=diffs.mean(), p_two_sided=p)
-        )
-    return pd.DataFrame(rows)
-
-
-def cost_of_bias(df):
-    """Цена систематического завышения в очках за весь экзамен: 400 * OC^2 * n."""
-    a = df[df['answered'] == 1]
-    oc = oc_of(a) / 100
-    n = a.groupby('participant_code').size()
-    cost = 400 * oc**2 * n
-    return dict(
-        mean_cost=cost.mean(),
-        group_level_cost=400 * oc.mean() ** 2 * n.mean(),
-        share_overconfident=(oc > 0).mean(),
-    )
-
-
-def data_quality(df):
-    a = df[df['answered'] == 1]
-    per_person = df.drop_duplicates('participant_code')
-    last = df[df['total_points'].notna()]
-    return dict(
-        participants=df['participant_code'].nunique(),
-        feedback=(per_person['treatment'] == 'feedback').sum(),
-        control=(per_person['treatment'] == 'control').sum(),
-        unanswered=int((df['answered'] == 0).sum()),
-        rows_with_blur=int((a['blur_count'].fillna(0) > 0).sum()),
-        used_help=int((last['used_help'] == 1).sum()),
-        comp_errors=float(df[df['round'] == 1]['comp_errors'].mean()),
-        share_at_50=float((a['confidence'] == 50).mean()),
-        share_at_100=float((a['confidence'] == 100).mean()),
-    )
-
-
-def robustness(df):
-    """Те же тесты без вопросов с уходом со страницы и без признавшихся в подсказках."""
-    helped = df.loc[df['used_help'] == 1, 'participant_code'].unique()
-    clean = df[~df['participant_code'].isin(helped)].copy()
-    clean.loc[clean['blur_count'].fillna(0) > 0, 'answered'] = 0
-    return primary_pvalues(primary_statistics(clean))
+def primary_tests(df):
+    samples = primary_statistics(df)
+    results = {}
+    for name, groups in samples.items():
+        results[name] = mean_test(groups, 'less' if name == 'H3' else 'greater')
+    # Недоступная проверка сохраняет своё место в заранее заданном семействе.
+    ordered = sorted(results, key=lambda name: np.nan_to_num(results[name][3], nan=1))
+    adjusted = {}
+    maximum = 0
+    for rank, name in enumerate(ordered):
+        p = results[name][3]
+        if pd.isna(p):
+            adjusted[name] = np.nan
+        else:
+            maximum = max(maximum, (len(ordered) - rank) * p)
+            adjusted[name] = min(1, maximum)
+    return results, adjusted, samples
 
 
 def plot_calibration(df, path):
@@ -305,115 +151,111 @@ def md_table(table):
     return '\n'.join([header, rule, *rows])
 
 
-def fmt_p(p):
-    return '<0,001' if p < 0.001 else f'{p:.3f}'.replace('.', ',')
+def plot_price(answers, path, synthetic):
+    """Карточка для семинара. Числитель и знаменатель видны даже в малых сессиях."""
+    import matplotlib.pyplot as plt
+
+    at_80 = answers[answers.confidence.eq(80)]
+    fig, ax = plt.subplots(figsize=(9, 4.5))
+    fig.subplots_adjust(left=.18, right=.83, top=.70, bottom=.20)
+    fig.text(.035, .90, 'Что стоит уверенность 80%?', fontsize=24, weight='bold')
+    origin = 'Синтетические данные' if synthetic else 'Данные сессии'
+    fig.text(.035, .81, f'{origin}  ·  {len(at_80)} ответов с уверенностью 80%  ·  все три блока')
+    for y, (kind, name) in enumerate(TYPE_NAMES.items()):
+        group = at_80[at_80.difficulty.eq(kind)]
+        count = len(group)
+        correct = int(group.is_correct.sum())
+        if count:
+            accuracy = 100 * correct / count
+            ax.barh(y, accuracy, height=.42, color='#328479')
+            message = f'{correct}/{count}  ·  {group.points.mean():+.1f} очк.'
+        else:
+            message = 'Нет ответов'
+        ax.text(102, y, message, va='center', fontsize=10)
+    ax.axvline(80, color='#273f45', ls='--', lw=1)
+    ax.set(xlim=(0, 100), ylim=(2.5, -.5), yticks=range(3), yticklabels=TYPE_NAMES.values(),
+           xlabel='Доля верных ответов, %')
+    ax.set_xticks([0, 20, 40, 60, 80, 100])
+    ax.spines[['top', 'right', 'left']].set_visible(False)
+    ax.tick_params(axis='y', length=0)
+    fig.text(.035, .04, 'Справа — число верных / число ответов и средние очки. Верный ответ приносит 84 очка, ошибка стоит 156.')
+    fig.savefig(path, bbox_inches='tight')
+    plt.close(fig)
 
 
-def report(df, out):
-    statistics = primary_statistics(df)
-    pvalues = primary_pvalues(statistics)
-    adjusted = holm(pvalues)
-    robust = robustness(df)
-    robust_adjusted = holm(robust)
-    change = statistics['H3']
-    feedback = change[change['treatment'] == 'feedback']
-    control = change[change['treatment'] == 'control']
-
-    effects = {}
-    for name in ('H1', 'H2a', 'H2b', 'H4'):
-        values = statistics[name]
-        effects[name] = (values.mean(), *bootstrap_ci(values))
-    effects['H3'] = (
-        feedback['conf'].mean() - control['conf'].mean(),
-        *bootstrap_diff_ci(feedback['conf'], control['conf']),
-    )
-
-    labels = dict(
-        H1='OC на лёгких и трудных вопросах > 0',
-        H2a='OC(трудные) − OC(лёгкие) > 0',
-        H2b='OC(с подвохом) − OC(трудные) > 0',
-        H3='Δуверенности: сводка − контроль < 0',
-        H4='Уверенность − оценка частоты в блоке 1 > 0',
-    )
-    lines = ['# Результаты эпистемического экзамена', '']
-    quality = data_quality(df)
-    lines += ['## Качество данных', '']
-    lines += [f'- {k}: {v}' for k, v in quality.items()]
-    lines += ['', '## Основные гипотезы (один файл, поправка Холма на 5 тестов)', '']
-    lines += ['| Гипотеза | Показатель | Оценка, п.п. | 95% ДИ | p | p (Холм) | p (Холм), чистая выборка |']
-    lines += ['|---|---|---|---|---|---|---|']
-    for name in PRIMARY:
-        value, low, high = effects[name]
-        lines.append(
-            f'| {name} | {labels[name]} | {value:.1f} | [{low:.1f}; {high:.1f}] '
-            f'| {fmt_p(pvalues[name])} | {fmt_p(adjusted[name])} | {fmt_p(robust_adjusted[name])} |'
-        )
-
-    lines += ['', '## По типам вопросов', '', md_table(difficulty_table(df).round(1))]
-
-    lines += ['', '## H3: разложение эффекта сводки (изменение блоки 2–3 против блока 1)', '']
-    decomposition = []
-    for name, column in (
-        ('Уверенность', 'conf'),
-        ('Точность', 'acc'),
-        ('OC', 'oc'),
-        ('Модуль OC', 'abs_oc'),
-        ('Очки на вопрос', 'points'),
-    ):
-        decomposition.append(
-            dict(
-                показатель=name,
-                сводка=feedback[column].mean(),
-                контроль=control[column].mean(),
-                p_двусторонний=float(stats.mannwhitneyu(feedback[column], control[column]).pvalue),
-            )
-        )
-    lines += [md_table(pd.DataFrame(decomposition).round(3))]
-
-    items = item_table(df)
-    lines += ['', '## Дополнительно: уверенность верных и неверных ответов', '']
-    lines += [md_table(resolution_by_type(items).round(3))]
-
-    cost = cost_of_bias(df)
-    lines += ['', '## Дополнительно: цена систематического завышения за экзамен', '']
-    lines += [f'- средняя индивидуальная цена, очков: {cost["mean_cost"]:.0f}']
-    lines += [f'- цена при среднем по группе завышении, очков: {cost["group_level_cost"]:.0f}']
-    lines += [f'- доля участников с OC > 0: {cost["share_overconfident"]:.2f}']
-
-    out_of_band = items[
-        ((items['difficulty'] == 'easy') & (items['accuracy'] < 70))
-        | ((items['difficulty'] == 'hard') & ((items['accuracy'] < 40) | (items['accuracy'] > 80)))
-        | ((items['difficulty'] == 'trick') & (items['accuracy'] > 60))
-    ]
-    lines += ['', '## Вопросы вне ожидаемого диапазона сложности', '']
-    lines += [
-        md_table(out_of_band[['q_id', 'difficulty', 'answers', 'accuracy']].round(1))
-        if len(out_of_band)
-        else 'Нет.'
-    ]
-
-    risk = df.dropna(subset=['risk']).drop_duplicates('participant_code').set_index('participant_code')['risk']
-    means = subject_means(df[df['answered'] == 1])
-    if len(risk) > 2 and risk.nunique() > 1:
-        rho, p = stats.spearmanr(risk, means.loc[risk.index, 'conf'])
-        lines += ['', '## Склонность к риску и средняя уверенность', '']
-        lines += [f'Корреляция Спирмена: {rho:.2f}, p = {fmt_p(p)}']
-
+def report(data, out):
     out.mkdir(parents=True, exist_ok=True)
-    (out / 'results.md').write_text('\n'.join(lines) + '\n', encoding='utf-8')
-    items.round(2).to_csv(out / 'items.csv', index=False)
+    finished = data.loc[data.total_points.notna(), 'participant_code']
+    df = data[data.participant_code.isin(finished)]
+    answers = df[df.answered.eq(1)]
+    synthetic = len(data) > 0 and data.session_code.eq('synthetic').all()
+    title = 'Демонстрация на синтетических данных' if synthetic else 'Результаты эпистемического экзамена'
+    lines = [f'# {title}', '', f'Завершили: {df.participant_code.nunique()}. '
+             f'Полных ответов: {len(answers)} из {len(df)}.', '']
+    participants = data[['participant_code', 'treatment']].drop_duplicates()
+    for condition, name in [('feedback', 'Сводка'), ('control', 'Контроль')]:
+        assigned = participants[participants.treatment.eq(condition)]
+        group = df[df.treatment.eq(condition)]
+        lines.append(f'- {name}: завершили {group.participant_code.nunique()} из {len(assigned)} назначенных; '
+                     f'пропусков у завершивших: {group.answered.eq(0).sum()} из {len(group)}.')
+    lines.append('')
+    results, adjusted, samples = primary_tests(df)
+    excluded = df.loc[df.used_help.eq(1), 'participant_code']
+    clean = df[~df.participant_code.isin(excluded)].copy()
+    clean.loc[clean.blur_count.fillna(0).gt(0), 'answered'] = 0
+    _, robust, _ = primary_tests(clean)
+    labels = {'H1': 'Среднее завышение до сводки', 'H2': 'Трудные минус лёгкие до сводки',
+              'H3': 'Модуль разрыва после первой сводки, сводка минус контроль'}
+    rows = []
+    for name, (estimate, low, high, p) in results.items():
+        rows.append({'Тест': name, 'Показатель': labels[name],
+                     'Участников': ' / '.join(str(len(s)) for s in samples[name]),
+                     'Эффект, п.п.': estimate, '95% ДИ от': low, 'до': high,
+                     'p': p, 'p Холма': adjusted[name], 'p Холма после исключений': robust[name]})
+    lines.extend([md_table(pd.DataFrame(rows).round(4).fillna('—')), '',
+                  'H3 усредняет по участникам величину |уверенность − точность| за блоки 2–3. '
+                  'Отрицательная разность означает меньшую ошибку у группы со сводкой. '
+                  'Прочерк означает недостаточно наблюдений или вариации.', ''])
+    later = answers[answers.block.gt(1)].groupby(['treatment', 'participant_code']).agg(
+        confidence=('confidence', 'mean'), accuracy=('is_correct', 'mean'), points=('points', 'mean'))
+    later['accuracy'] *= 100
+    later['gap'] = later.confidence - later.accuracy
+    later['abs_gap'] = later.gap.abs()
+    diagnostics = later.groupby(level='treatment').mean().rename(
+        columns=dict(confidence='Уверенность, %', accuracy='Точность, %', gap='Разрыв, п.п.',
+                     abs_gap='Модуль разрыва, п.п.', points='Очки за ответ'))
+    diagnostics.index = diagnostics.index.map({'control': 'Контроль', 'feedback': 'Сводка'})
+    lines.extend(['## Блоки 2–3', '', md_table(diagnostics.rename_axis('Условие').reset_index().round(2))])
+    baseline = answers[answers.block.eq(1)].groupby('difficulty').agg(
+        answers=('is_correct', 'size'), confidence=('confidence', 'mean'), accuracy=('is_correct', 'mean'))
+    baseline['accuracy'] *= 100
+    baseline.index = baseline.index.map(TYPE_NAMES)
+    baseline.columns = ['Ответов', 'Уверенность, %', 'Точность, %']
+    lines.extend(['', '## Первый блок по типам вопросов', '',
+                  md_table(baseline.rename_axis('Тип').reset_index().round(2))])
+    items = answers.groupby(['q_id', 'difficulty']).agg(
+        answers=('is_correct', 'size'), accuracy=('is_correct', 'mean'), confidence=('confidence', 'mean'))
+    items['accuracy'] *= 100
+    items.round(2).to_csv(out / 'items.csv')
+    # Старые сессии содержали оценку числа верных из 12, включая пропуски.
+    if 'estimate' in df:
+        estimates = df[df.block.eq(1) & df.estimate.notna()].set_index('participant_code').estimate
+        totals = answers[answers.block.eq(1)].groupby('participant_code').confidence.sum()
+        difference = (totals.reindex(estimates.index, fill_value=0) / 100 - estimates).mean()
+        if pd.notna(difference):
+            lines.extend(['', f'Первый блок, архивные сессии: сумма вероятностей минус оценка числа верных '
+                          f'в среднем {difference:.2f} вопроса.'])
     plot_calibration(df, out / 'calibration.png')
     plot_right_wrong(df, out / 'right_wrong.png')
-    return '\n'.join(lines)
+    plot_price(answers, out / 'confidence_80.pdf', synthetic)
+    result = '\n'.join(lines)
+    (out / 'results.md').write_text(result + '\n', encoding='utf-8')
+    return result
 
 
-def main():
+if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     parser.add_argument('export', type=Path)
     parser.add_argument('--out', type=Path, default=Path('results'))
     args = parser.parse_args()
     print(report(load(args.export), args.out))
-
-
-if __name__ == '__main__':
-    main()
