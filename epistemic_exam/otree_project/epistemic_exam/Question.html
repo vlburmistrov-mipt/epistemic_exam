@@ -1,0 +1,75 @@
+{{ block styles }}{{ include_sibling 'Styles.html' }}{{ endblock }}
+{{ block title }}Блок {{ player.block }} из {{ C.NUM_BLOCKS }}, вопрос {{ player.position }} из {{ C.QUESTIONS_PER_BLOCK }}{{ endblock }}
+{{ block content }}
+    <p class="q-text">{{ player.q_text }}</p>
+
+    <div class="opts">
+        <button type="button" class="opt" data-value="0">{{ player.option_0 }}</button>
+        <button type="button" class="opt" data-value="1">{{ player.option_1 }}</button>
+    </div>
+
+    <p class="q-label">Вероятность того, что выбранный ответ верен</p>
+    <div class="conf-grid">
+        {{ for level in C.CONFIDENCE_LEVELS }}<button type="button" class="conf" data-value="{{ level }}">{{ level }}%</button>{{ endfor }}
+    </div>
+
+    <div class="preview" aria-live="polite">
+        <span>Если ответ верный: <b id="gain">—</b></span>
+        <span>Если неверный: <b id="loss">—</b></span>
+    </div>
+
+    <input type="hidden" name="choice" id="f-choice">
+    <input type="hidden" name="confidence" id="f-confidence">
+    <input type="hidden" name="rt_ms" id="f-rt">
+    <input type="hidden" name="blur_count" id="f-blur" value="0">
+
+    <p><button class="btn btn-primary" id="next-question" disabled>Далее</button></p>
+{{ endblock }}
+{{ block scripts }}
+<script>
+    (function () {
+        var started = performance.now();
+        var choice = document.getElementById('f-choice');
+        var confidence = document.getElementById('f-confidence');
+        var rt = document.getElementById('f-rt');
+        var blur = document.getElementById('f-blur');
+        var next = document.getElementById('next-question');
+
+        function signed(value) {
+            if (value > 0) return '+' + value;
+            if (value < 0) return '−' + (-value);
+            return '0';
+        }
+
+        function pick(group, button, field) {
+            group.forEach(function (other) { other.classList.remove('is-on'); });
+            button.classList.add('is-on');
+            field.value = button.dataset.value;
+            // Значение пишется при каждом действии: при истечении времени
+            // форма отправляется без события submit.
+            rt.value = Math.round(performance.now() - started);
+            next.disabled = !(choice.value !== '' && confidence.value !== '');
+        }
+
+        var options = Array.from(document.querySelectorAll('.opt'));
+        options.forEach(function (button) {
+            button.addEventListener('click', function () { pick(options, button, choice); });
+        });
+
+        var levels = Array.from(document.querySelectorAll('.conf'));
+        levels.forEach(function (button) {
+            button.addEventListener('click', function () {
+                pick(levels, button, confidence);
+                var c = Number(button.dataset.value);
+                document.getElementById('gain').textContent = signed(100 - (100 - c) * (100 - c) / 25);
+                document.getElementById('loss').textContent = signed(100 - c * c / 25);
+            });
+        });
+
+        // Уход со страницы считается как возможный поиск ответа и учитывается в анализе.
+        window.addEventListener('blur', function () {
+            blur.value = Number(blur.value) + 1;
+        });
+    })();
+</script>
+{{ endblock }}

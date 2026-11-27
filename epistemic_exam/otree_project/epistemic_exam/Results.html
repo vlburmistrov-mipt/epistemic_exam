@@ -1,0 +1,17 @@
+{{ block styles }}{{ include_sibling 'Styles.html' }}{{ endblock }}
+{{ block title }}Ваши результаты{{ endblock }}
+{{ block content }}
+    {{ include_sibling 'Summary.html' }}
+
+    <table class="score-table">
+        <tbody>
+            <tr><td>Начальные очки</td><td>{{ C.ENDOWMENT }}</td></tr>
+            <tr><td>Очки за вопросы</td><td>{{ question_points_signed }}</td></tr>
+            <tr><td>Бонусы за оценки</td><td>+{{ bonus_points }}</td></tr>
+            <tr><td><b>Итог</b></td><td><b>{{ player.total_points }}</b></td></tr>
+            <tr><td><b>Выплата</b></td><td><b>{{ money }}</b></td></tr>
+        </tbody>
+    </table>
+
+    <p>Спасибо за участие! Пожалуйста, не обсуждайте вопросы с теми, кто ещё не проходил эксперимент.</p>
+{{ endblock }}

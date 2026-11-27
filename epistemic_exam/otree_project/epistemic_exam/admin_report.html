@@ -1,0 +1,23 @@
+<p>Завершили эксперимент: {{ finished }}. Таблица одинакова для всех раундов и учитывает все полученные ответы.</p>
+<table class="table">
+    <thead>
+        <tr>
+            <th>Тип вопросов</th>
+            <th>Ответов</th>
+            <th>Средняя уверенность, %</th>
+            <th>Доля верных, %</th>
+            <th>Разница, п.п.</th>
+        </tr>
+    </thead>
+    <tbody>
+        {{ for row in table }}
+        <tr>
+            <td>{{ row.name }}</td>
+            <td>{{ row.n }}</td>
+            <td>{{ row.mean_conf }}</td>
+            <td>{{ row.accuracy }}</td>
+            <td>{{ row.oc }}</td>
+        </tr>
+        {{ endfor }}
+    </tbody>
+</table>

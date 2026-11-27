@@ -1,0 +1,7 @@
+{{ block styles }}{{ include_sibling 'Styles.html' }}{{ endblock }}
+{{ block title }}Пауза{{ endblock }}
+{{ block content }}
+    <p>Блок {{ player.block }} завершён. Сводка о ваших ответах будет показана в конце эксперимента.</p>
+    <p>Следующий блок содержит вопросы другого содержания, но той же смеси сложности.</p>
+    {{ next_button }}
+{{ endblock }}

@@ -1,0 +1,16 @@
+{{ block styles }}{{ include_sibling 'Styles.html' }}{{ endblock }}
+{{ block title }}Контрольные вопросы{{ endblock }}
+{{ block content }}
+    <p>Ответьте на вопросы, чтобы проверить, как вы поняли правила. Эти ответы не влияют на выплату. Экзамен начнётся, когда все ответы будут верными.</p>
+    <table class="score-table">
+        <thead>
+            <tr><th>Уверенность</th>{{ for row in scoring_table }}<th>{{ row.c }}%</th>{{ endfor }}</tr>
+        </thead>
+        <tbody>
+            <tr><td>Ответ верный</td>{{ for row in scoring_table }}<td>{{ row.right }}</td>{{ endfor }}</tr>
+            <tr><td>Ответ неверный</td>{{ for row in scoring_table }}<td>{{ row.wrong }}</td>{{ endfor }}</tr>
+        </tbody>
+    </table>
+    {{ formfields }}
+    {{ next_button }}
+{{ endblock }}

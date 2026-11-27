@@ -1,0 +1,7 @@
+{{ block styles }}{{ include_sibling 'Styles.html' }}{{ endblock }}
+{{ block title }}Сводка по блоку {{ player.block }}{{ endblock }}
+{{ block content }}
+    {{ include_sibling 'Summary.html' }}
+    <p>Следующий блок содержит вопросы другого содержания, но той же смеси сложности.</p>
+    {{ next_button }}
+{{ endblock }}

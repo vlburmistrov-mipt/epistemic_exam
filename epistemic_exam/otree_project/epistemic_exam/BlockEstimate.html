@@ -1,0 +1,7 @@
+{{ block styles }}{{ include_sibling 'Styles.html' }}{{ endblock }}
+{{ block title }}Блок {{ player.block }} завершён{{ endblock }}
+{{ block content }}
+    {{ formfields }}
+    <p>Бонус за оценку: 100 очков за точное попадание, 90 при ошибке на 1, 60 при ошибке на 2, 10 при ошибке на 3 и 0 при большей ошибке.</p>
+    {{ next_button }}
+{{ endblock }}
