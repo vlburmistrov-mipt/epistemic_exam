@@ -2,7 +2,7 @@
 
 Нужны для двух целей: проверить скрипт анализа до реального эксперимента и
 оценить мощность тестов. Это НЕ результаты эксперимента. Все величины эффектов
-ниже являются предположениями, их обоснование дано в разделе о мощности.
+ниже являются иллюстративными предположениями.
 """
 import random
 import sys
@@ -28,11 +28,11 @@ NOISE_SD = 10.0        # шум уверенности внутри участн
 RESOLUTION = 4.0       # насколько уверенность выше при верном ответе
 
 
-def simulate_export(n, seed, effect=1.0, feedback_effect=5.0):
+def simulate_export(n, seed, effect=1.0, start_effect=5.0):
     """Возвращает таблицу с теми же столбцами, что и custom_export приложения.
 
     effect          множитель при превышении уверенности над точностью;
-    feedback_effect снижение уверенности под влиянием сводки, п.п.;
+    start_effect прирост уверенности после лёгкого старта, п.п.;
     """
     rng = np.random.default_rng(seed)
     py_rng = random.Random(seed)
@@ -49,7 +49,7 @@ def simulate_export(n, seed, effect=1.0, feedback_effect=5.0):
         bias = rng.normal(0, BIAS_SD)
         total = logic.ENDOWMENT
         participant_rows = []
-        for r, item in enumerate(logic.build_schedule(ACTIVE, py_rng), start=1):
+        for r, item in enumerate(logic.build_schedule(ACTIVE, treatment, py_rng), start=1):
             kind = difficulty[item['q_id']]
             p = np.clip((item_accuracy[item['q_id']] + ability) / 100, 0.02, 0.98)
             correct = int(rng.random() < p)
@@ -62,8 +62,8 @@ def simulate_export(n, seed, effect=1.0, feedback_effect=5.0):
                 + rng.normal(0, NOISE_SD)
                 + sign * RESOLUTION * (1 if correct else -1)
             )
-            if treatment == 'feedback' and item['block'] > 1:
-                latent -= feedback_effect
+            if treatment == 'easy_start' and item['block'] == 2:
+                latent += start_effect
             confidence = int(np.clip(5 * round(latent / 5), 50, 100))
             points = logic.score(confidence, correct == 1)
             total += points
@@ -82,7 +82,9 @@ def simulate_export(n, seed, effect=1.0, feedback_effect=5.0):
                     confidence=confidence,
                     answered=1,
                     is_correct=correct,
-                    points=points,
+                    raw_score=points,
+                    final_score=points,
+                    is_withdrawn=0,
                     rt_ms=int(rng.integers(3000, 25000)),
                     blur_count=0,
                     comp_errors=0,
@@ -90,12 +92,17 @@ def simulate_export(n, seed, effect=1.0, feedback_effect=5.0):
                     total_points=None,
                 )
             )
+        # Игрушечное поведение: отзыв трёх случайных позиций.
+        for row in py_rng.sample(participant_rows[-logic.QUESTIONS_PER_BLOCK:], logic.WITHDRAW_COUNT):
+            row['is_withdrawn'] = 1
+            total -= row['raw_score']
+            row['final_score'] = 0
         participant_rows[-1]['total_points'] = max(0, total)
         rows.extend(participant_rows)
     return pd.DataFrame(rows)
 
 
 if __name__ == '__main__':
-    out = Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT / 'analysis' / 'synthetic_export.csv'
+    out = Path(sys.argv[1]) if len(sys.argv) > 1 else Path('synthetic_withdrawal.csv')
     simulate_export(n=30, seed=2026).to_csv(out, index=False)
     print(f'Синтетические данные записаны в {out}')

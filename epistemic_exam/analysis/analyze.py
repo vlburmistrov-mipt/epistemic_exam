@@ -1,4 +1,4 @@
-"""Отчёт из Custom export oTree. Одна независимая единица анализа — участник."""
+"""Анализ плоской выгрузки oTree для протокола с отзывом."""
 import argparse
 import sys
 from pathlib import Path
@@ -7,14 +7,14 @@ import numpy as np
 import pandas as pd
 from scipy import stats
 
-from paper_report import build_pdf, results_page
-
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'otree_project' / 'epistemic_exam'))
 import logic
 
-TYPE_NAMES = {'easy': 'Лёгкие', 'hard': 'Трудные', 'trick': 'С подвохом'}
-SERIES = ('#2a78d6', '#eb6834', '#1baf7a')
+PERSON = ['session_code', 'participant_code']
+REQUIRED = {*PERSON, 'treatment', 'round', 'block', 'position', 'q_id', 'difficulty',
+            'answered', 'confidence', 'is_correct', 'is_withdrawn', 'raw_score',
+            'final_score', 'total_points'}
 
 
 def load(path, session=None):
@@ -24,21 +24,6 @@ def load(path, session=None):
         if data.empty:
             raise ValueError(f'Код сессии отсутствует в экспорте: {session}')
     return data
-
-
-def primary_statistics(df):
-    answers = df[df.answered.eq(1)].copy()
-    answers['gap'] = answers.confidence - 100 * answers.is_correct
-    baseline = answers[answers.block.eq(1) & answers.difficulty.isin(['easy', 'hard'])]
-    by_type = baseline.pivot_table(index='participant_code', columns='difficulty', values='gap')
-    by_type = by_type.reindex(columns=['easy', 'hard'])
-    later = answers[answers.block.gt(1)].groupby(['treatment', 'participant_code']).gap.mean().abs()
-    conditions = later.index.get_level_values('treatment')
-    return {
-        'H1': (baseline.groupby('participant_code').gap.mean(),),
-        'H2': ((by_type.hard - by_type.easy).dropna(),),
-        'H3': (later[conditions == 'feedback'], later[conditions == 'control']),
-    }
 
 
 def mean_test(samples, alternative):
@@ -62,100 +47,6 @@ def mean_test(samples, alternative):
     return effect, effect - margin, effect + margin, p
 
 
-def primary_tests(df):
-    samples = primary_statistics(df)
-    results = {}
-    for name, groups in samples.items():
-        results[name] = mean_test(groups, 'less' if name == 'H3' else 'greater')
-    # Недоступная проверка сохраняет своё место в заранее заданном семействе.
-    ordered = sorted(results, key=lambda name: np.nan_to_num(results[name][3], nan=1))
-    adjusted = {}
-    maximum = 0
-    for rank, name in enumerate(ordered):
-        p = results[name][3]
-        if pd.isna(p):
-            adjusted[name] = np.nan
-        else:
-            maximum = max(maximum, (len(ordered) - rank) * p)
-            adjusted[name] = min(1, maximum)
-    return results, adjusted, samples
-
-
-def plot_calibration(df, path):
-    import matplotlib
-
-    matplotlib.use('Agg')
-    import matplotlib.pyplot as plt
-
-    colors = {'easy': SERIES[0], 'hard': SERIES[1], 'trick': SERIES[2]}
-    markers = {'easy': 'o', 'hard': 's', 'trick': '^'}
-    a = df[df['answered'] == 1]
-    fig, ax = plt.subplots(figsize=(6.2, 4.3))
-    ax.plot([50, 100], [50, 100], color='#8d8c86', lw=1, ls='--', zorder=1)
-    ax.text(70, 74, 'идеальная калибровка', color='#52514e', fontsize=8.5, rotation=27, ha='center')
-    for kind in TYPE_NAMES:
-        part = a[a['difficulty'] == kind]
-        by_level = part.groupby(pd.cut(part['confidence'], [49, 60, 75, 90, 100]), observed=True)
-        table = by_level.agg(
-            stated=('confidence', 'mean'), accuracy=('is_correct', 'mean'), n=('is_correct', 'size')
-        )
-        table = table[table['n'] >= 15]
-        ax.plot(
-            table['stated'],
-            100 * table['accuracy'],
-            color=colors[kind],
-            marker=markers[kind],
-            ms=7,
-            lw=2,
-            mec='white',
-            mew=1,
-            label=TYPE_NAMES[kind],
-            zorder=3,
-        )
-    ax.set_xlim(48, 102)
-    ax.set_ylim(0, 102)
-    ax.set_xlabel('Указанная уверенность, %')
-    ax.set_ylabel('Доля верных ответов, %')
-    ax.grid(axis='y', color='#e8e7e2', lw=0.8)
-    ax.set_axisbelow(True)
-    for side in ('top', 'right'):
-        ax.spines[side].set_visible(False)
-    ax.legend(frameon=False, loc='upper center', bbox_to_anchor=(0.5, 1.13), ncol=3)
-    fig.tight_layout()
-    fig.savefig(path, dpi=200)
-    plt.close(fig)
-
-
-def plot_right_wrong(df, path):
-    import matplotlib
-
-    matplotlib.use('Agg')
-    import matplotlib.pyplot as plt
-
-    a = df[df['answered'] == 1]
-    kinds = list(TYPE_NAMES)
-    right = [a[(a['difficulty'] == k) & (a['is_correct'] == 1)]['confidence'].mean() for k in kinds]
-    wrong = [a[(a['difficulty'] == k) & (a['is_correct'] == 0)]['confidence'].mean() for k in kinds]
-    fig, ax = plt.subplots(figsize=(6.2, 3.1))
-    y = np.arange(len(kinds))
-    for i in y:
-        ax.plot([right[i], wrong[i]], [i, i], color='#c9c8c2', lw=2, zorder=1)
-    ax.scatter(right, y, s=70, color=SERIES[0], marker='o', edgecolor='white', zorder=3, label='Ответ верный')
-    ax.scatter(wrong, y, s=70, color=SERIES[1], marker='s', edgecolor='white', zorder=3, label='Ответ неверный')
-    ax.set_yticks(y, [TYPE_NAMES[k] for k in kinds])
-    ax.set_ylim(len(kinds) - 0.5, -0.5)
-    ax.set_xlabel('Средняя уверенность, %')
-    ax.grid(axis='x', color='#e8e7e2', lw=0.8)
-    ax.set_axisbelow(True)
-    for side in ('top', 'right', 'left'):
-        ax.spines[side].set_visible(False)
-    ax.tick_params(axis='y', length=0)
-    ax.legend(frameon=False, loc='upper center', bbox_to_anchor=(0.5, 1.2), ncol=2)
-    fig.tight_layout()
-    fig.savefig(path, dpi=200)
-    plt.close(fig)
-
-
 def md_table(table):
     header = '| ' + ' | '.join(str(c) for c in table.columns) + ' |'
     rule = '|' + '---|' * len(table.columns)
@@ -163,147 +54,152 @@ def md_table(table):
     return '\n'.join([header, rule, *rows])
 
 
-def plot_price(answers, path, synthetic):
-    """Карточка для семинара. Числитель и знаменатель видны даже в малых сессиях."""
-    import matplotlib.pyplot as plt
-
-    at_80 = answers[answers.confidence.eq(80)]
-    fig, ax = plt.subplots(figsize=(9, 4.5))
-    fig.subplots_adjust(left=.18, right=.83, top=.70, bottom=.20)
-    fig.text(.035, .90, 'Что стоит уверенность 80%?', fontsize=24, weight='bold')
-    origin = 'Синтетические данные' if synthetic else 'Данные сессии'
-    fig.text(.035, .81, f'{origin}  ·  {len(at_80)} ответов с уверенностью 80%  ·  все три блока')
-    for y, (kind, name) in enumerate(TYPE_NAMES.items()):
-        group = at_80[at_80.difficulty.eq(kind)]
-        count = len(group)
-        correct = int(group.is_correct.sum())
-        if count:
-            accuracy = 100 * correct / count
-            ax.barh(y, accuracy, height=.42, color='#328479')
-            message = f'{correct}/{count}  ·  {group.points.mean():+.1f} очк.'
-        else:
-            message = 'Нет ответов'
-        ax.text(102, y, message, va='center', fontsize=10)
-    ax.axvline(80, color='#273f45', ls='--', lw=1)
-    ax.set(xlim=(0, 100), ylim=(2.5, -.5), yticks=range(3), yticklabels=TYPE_NAMES.values(),
-           xlabel='Доля верных ответов, %')
-    ax.set_xticks([0, 20, 40, 60, 80, 100])
-    ax.spines[['top', 'right', 'left']].set_visible(False)
-    ax.tick_params(axis='y', length=0)
-    fig.text(.035, .04, 'Справа — число верных / число ответов и средние очки. Верный ответ приносит 84 очка, ошибка стоит 156.')
-    fig.savefig(path, bbox_inches='tight')
-    plt.close(fig)
+def metrics(answers, keys):
+    table = answers.assign(brier=(answers.confidence / 100 - answers.is_correct)**2)
+    summary = table.groupby(keys).agg(
+        n=('is_correct', 'size'), confidence=('confidence', 'mean'),
+        accuracy=('is_correct', 'mean'), brier=('brier', 'mean'),
+    )
+    summary['accuracy'] *= 100
+    summary['oc'] = summary.confidence - summary.accuracy
+    return summary
 
 
-def control_replay(answers):
-    gains = []
-    control = answers[answers.treatment.eq('control')]
-    for _, person in control.groupby('participant_code'):
-        responses = person[['confidence', 'is_correct']]
-        first = list(responses[person.block.eq(1)].itertuples(index=False, name=None))
-        later = list(responses[person.block.gt(1)].itertuples(index=False, name=None))
-        comparison = logic.replay(first, later)
-        if comparison:
-            gains.append(comparison['gain'])
-    if not gains:
-        return 'В контроле нет участников с полными ответами в обоих периодах.'
-    better = sum(g > 0 for g in gains)
-    worse = sum(g < 0 for g in gains)
-    tied = len(gains) - better - worse
-    mean = f'{np.mean(gains):+.1f}'.replace('.', ',')
-    return (f'В контроле поправка первого блока дала бы больше очков у {better} из {len(gains)} '
-            f'участников, меньше у {worse}, столько же у {tied}. '
-            f'Среднее изменение за блоки 2 и 3 составило {mean} очка на человека.')
+def block2(data, ordinary_only):
+    """Одна строка на участника с полными ответами в целевом наборе."""
+    answers = data[data.block.eq(2) & data.answered.eq(1)]
+    if ordinary_only:
+        answers = answers[answers.difficulty.isin(['easy', 'hard'])]
+    return metrics(answers, [*PERSON, 'treatment']).reset_index()
+
+
+def withdrawal_data(data):
+    comparisons = []
+    for key, answers in data[data.block.eq(3)].groupby(PERSON):
+        rows = [
+            (row.position, row.confidence if row.answered else None, row.raw_score, row.is_withdrawn)
+            for row in answers.itertuples(index=False)
+        ]
+        comparison = logic.withdrawal_comparison(rows)
+        original_total = logic.ENDOWMENT + data.loc[
+            data.session_code.eq(key[0]) & data.participant_code.eq(key[1]), 'raw_score'
+        ].sum()
+        comparisons.append(dict(zip(PERSON, key), **comparison,
+                                total_gain=max(0, original_total + comparison['manual'] - comparison['raw'])
+                                           - max(0, original_total)))
+    return pd.DataFrame(comparisons, columns=[*PERSON, 'raw', 'manual', 'automatic', 'overlap', 'total_gain'])
 
 
 def report(data, out):
+    missing = REQUIRED - set(data)
+    if missing:
+        raise ValueError('Выгрузка должна быть из новой версии oTree. Нет столбцов: ' + ', '.join(sorted(missing)))
+    if not data.treatment.isin(logic.TREATMENTS).all():
+        raise ValueError('В выгрузке есть сессии другого протокола. Выберите новую через --session.')
+    if data.duplicated([*PERSON, 'round']).any():
+        raise ValueError('Выгрузка содержит повторные строки для одного раунда.')
+    if data.session_code.nunique() != 1:
+        raise ValueError('Для анализа выберите одну сессию через --session.')
+    people = data.groupby(PERSON)
+    joined = people.answered.max().eq(1)
+    finished = people.total_points.count().eq(1)
+    rows = data.join(finished.rename('finished'), on=PERSON)
+    completed = rows[rows.finished]
+    if len(completed) != logic.NUM_QUESTIONS * finished.sum():
+        raise ValueError('Для завершившего участника отсутствуют строки раундов.')
+    expected_scores = completed.raw_score.where(completed.is_withdrawn.eq(0), 0)
+    if not completed.final_score.eq(expected_scores).all():
+        raise ValueError('Итоговые очки расходятся с исходными очками и отметками отзыва.')
+    if not completed[completed.block.eq(3)].groupby(PERSON).is_withdrawn.sum().eq(logic.WITHDRAW_COUNT).all():
+        raise ValueError('Для завершившего участника нужно ровно три отзыва в третьем блоке.')
+    answers = rows[rows.answered.eq(1)]
+    desc = metrics(answers, ['treatment', 'block', 'difficulty']).reset_index()
+    assigned = people.treatment.first().to_frame().assign(started=joined, completed=finished)
+    counts = assigned.groupby('treatment').agg(assigned=('started', 'size'),
+                                               answered_any=('started', 'sum'), completed=('completed', 'sum'))
+    labels = ['# Эпистемический экзамен', '']
+    if data.session_code.str.startswith('synthetic').all():
+        labels += ['Демонстрация на синтетических данных.', '']
+    labels += ['## Участие', '', md_table(counts.reset_index()), '',
+               '## Ответы по блокам, группам и типам', '',
+               'Уверенность и точность в процентах, OC в процентных пунктах. '
+               'Таблица описывает полные ответы, взвешенные поровну.', '',
+               md_table(desc.round(3)), '']
+    # Ответы блока 2 сохраняются и у тех, кто не дошёл до финала.
+    h1 = block2(rows, ordinary_only=True)
+    estimate, low, high, p = mean_test((h1.oc,), 'greater')
+    wilcoxon = (stats.wilcoxon(h1.oc, alternative='greater').pvalue
+                if len(h1) >= 2 and h1.oc.ne(0).any() else np.nan)
+    labels += ['## H1. Завышение на обычных вопросах блока 2', '',
+               f'Участников {len(h1)}. Уверенность {h1.confidence.mean():.2f}%, точность {h1.accuracy.mean():.2f}%. '
+               f'OC {estimate:+.2f} п.п., двусторонний 95% ДИ [{low:.2f}; {high:.2f}]. '
+               f'Односторонний t-тест p={p:.4g}, Уилкоксон p={wilcoxon:.4g}. '
+               f'Средний Brier Score {h1.brier.mean():.4f}.', '']
+    h2 = block2(rows, ordinary_only=False)
+    easy = h2[h2.treatment.eq('easy_start')]
+    hard = h2[h2.treatment.eq('hard_start')]
+    comparison = []
+    for metric in ('confidence', 'accuracy', 'oc'):
+        diff, low, high, welch = mean_test((easy[metric], hard[metric]), 'greater')
+        rank = np.nan
+        if metric != 'confidence':
+            welch = np.nan
+        elif len(easy) and len(hard):
+            rank = stats.mannwhitneyu(easy[metric], hard[metric], alternative='greater').pvalue
+        comparison.append([metric, easy[metric].mean(), hard[metric].mean(), diff, low, high, welch, rank])
+    labels += ['## H2. Перенос уверенности на общий блок 2', '',
+               f'Участников easy_start: {len(easy)}, hard_start: {len(hard)}.',
+               'Разность в п.п. считается как easy_start минус hard_start. '
+               'Формальные тесты относятся к уверенности. Точность и OC приводятся как описательные показатели.',
+               '', md_table(pd.DataFrame(comparison, columns=[
+                   'Показатель', 'easy_start', 'hard_start', 'Разница', 'ДИ нижний',
+                   'ДИ верхний', 'p Уэлча', 'p Манна–Уитни']).round(4)), '']
+    pairs = withdrawal_data(completed)
+    # При равномерном отзыве каждый балл остаётся с вероятностью 9/12,
+    # в том числе нулевой балл пропуска. Сравнение до отсечения выплаты.
+    retained_fraction = 1 - logic.WITHDRAW_COUNT / logic.QUESTIONS_PER_BLOCK
+    pairs['random_expected'] = retained_fraction * pairs.raw
+    pairs['manual_vs_random'] = pairs.manual - pairs.random_expected
+    pairs['automatic_vs_manual'] = pairs.automatic - pairs.manual
+    labels += ['## Отзыв в блоке 3', '',
+               f'Участников {len(pairs)}. Средние очки без отзыва {pairs.raw.mean():.2f}, '
+               f'при случайном отзыве {pairs.random_expected.mean():.2f}, '
+               f'при ручном {pairs.manual.mean():.2f}, при автоматическом {pairs.automatic.mean():.2f}.',
+               f'Изменение итоговых очков относительно отсутствия отзыва {pairs.total_gain.mean():+.2f}.', '']
+    for title, differences in (
+        ('H3. Ручной отзыв минус случайный', pairs.manual_vs_random),
+        ('H4. Автоматический отзыв минус ручной', pairs.automatic_vs_manual),
+    ):
+        effect, low, high, p = mean_test((differences,), 'greater')
+        labels.append(f'{title}. Разница {effect:+.2f} очка, 95% ДИ [{low:.2f}; {high:.2f}], '
+                      f'парный односторонний t-тест p={p:.4g}.')
+    labels += ['', f'Совпало {100 * pairs.overlap.mean() / logic.WITHDRAW_COUNT:.1f}% позиций. '
+               f'Полное совпадение у {pairs.overlap.eq(logic.WITHDRAW_COUNT).sum()} из {len(pairs)} участников.', '']
+    block3 = completed[completed.block.eq(3) & completed.answered.eq(1)]
+    by_type = block3.groupby(['treatment', 'difficulty'])
+    errors = block3[block3.is_correct.eq(0)].groupby(['treatment', 'difficulty']).is_withdrawn.agg(
+        errors='size', withdrawn_errors='sum')
+    review = by_type.is_withdrawn.agg(answers='size', withdrawn='sum').join(errors).fillna(0)
+    review['retained_errors'] = review.errors - review.withdrawn_errors
+    review['pct_errors_withdrawn'] = 100 * review.withdrawn_errors / review.errors.replace(0, np.nan)
+    labels += ['Доля отозванных ошибок рассчитана среди полных неверных ответов этого типа.', '', md_table(review.reset_index().round(2)), '',
+               'nan означает, что оценка недоступна либо тест к показателю не применяется.']
     out.mkdir(parents=True, exist_ok=True)
-    finished = data.loc[data.total_points.notna(), 'participant_code']
-    df = data[data.participant_code.isin(finished)]
-    answers = df[df.answered.eq(1)]
-    synthetic = len(data) > 0 and data.session_code.eq('synthetic').all()
-    title = 'Демонстрация на синтетических данных' if synthetic else 'Результаты эпистемического экзамена'
-    lines = [f'# {title}', '', f'Завершили: {df.participant_code.nunique()}. '
-             f'Полных ответов: {len(answers)} из {len(df)}.', '']
-    participants = data[['participant_code', 'treatment']].drop_duplicates()
-    for condition, name in [('feedback', 'Сводка'), ('control', 'Контроль')]:
-        assigned = participants[participants.treatment.eq(condition)]
-        group = df[df.treatment.eq(condition)]
-        lines.append(f'- {name}: завершили {group.participant_code.nunique()} из {len(assigned)} назначенных; '
-                     f'пропусков у завершивших: {group.answered.eq(0).sum()} из {len(group)}.')
-    lines.append('')
-    results, adjusted, samples = primary_tests(df)
-    excluded = df.loc[df.used_help.eq(1), 'participant_code']
-    clean = df[~df.participant_code.isin(excluded)].copy()
-    clean.loc[clean.blur_count.fillna(0).gt(0), 'answered'] = 0
-    _, robust, _ = primary_tests(clean)
-    labels = {'H1': 'Среднее завышение до сводки', 'H2': 'Трудные минус лёгкие до сводки',
-              'H3': 'Модуль разрыва после первой сводки, сводка минус контроль'}
-    rows = []
-    for name, (estimate, low, high, p) in results.items():
-        rows.append({'Тест': name, 'Показатель': labels[name],
-                     'Участников': ' / '.join(str(len(s)) for s in samples[name]),
-                     'Эффект, п.п.': estimate, '95% ДИ от': low, 'до': high,
-                     'p': p, 'p Холма': adjusted[name], 'p Холма после исключений': robust[name]})
-    lines.extend([md_table(pd.DataFrame(rows).round(4).fillna('—')), '',
-                  'H3 усредняет по участникам величину |уверенность − точность| за блоки 2–3. '
-                  'Отрицательная разность означает меньшую ошибку у группы со сводкой. '
-                  'Прочерк означает недостаточно наблюдений или вариации.', ''])
-    later = answers[answers.block.gt(1)].groupby(['treatment', 'participant_code']).agg(
-        confidence=('confidence', 'mean'), accuracy=('is_correct', 'mean'), points=('points', 'mean'))
-    later['accuracy'] *= 100
-    later['gap'] = later.confidence - later.accuracy
-    later['abs_gap'] = later.gap.abs()
-    diagnostics = later.groupby(level='treatment').mean().rename(
-        columns=dict(confidence='Уверенность, %', accuracy='Точность, %', gap='Разрыв, п.п.',
-                     abs_gap='Модуль разрыва, п.п.', points='Очки за ответ'))
-    diagnostics.index = diagnostics.index.map({'control': 'Контроль', 'feedback': 'Сводка'})
-    lines.extend(['## Блоки 2–3', '', md_table(diagnostics.rename_axis('Условие').reset_index().round(2))])
-    baseline = answers[answers.block.eq(1)].groupby('difficulty').agg(
-        answers=('is_correct', 'size'), confidence=('confidence', 'mean'), accuracy=('is_correct', 'mean'))
-    baseline['accuracy'] *= 100
-    baseline.index = baseline.index.map(TYPE_NAMES)
-    baseline.columns = ['Ответов', 'Уверенность, %', 'Точность, %']
-    lines.extend(['', '## Первый блок по типам вопросов', '',
-                  md_table(baseline.rename_axis('Тип').reset_index().round(2))])
-    items = answers.groupby(['q_id', 'difficulty']).agg(
-        answers=('is_correct', 'size'), accuracy=('is_correct', 'mean'), confidence=('confidence', 'mean'))
-    items['accuracy'] *= 100
-    items.round(2).to_csv(out / 'items.csv')
-    replay_text = control_replay(answers)
-    lines.extend(['', '## Поправка первого блока на новых вопросах', '',
-                  replay_text, 'Разведочный пересчёт при фиксированных ответах.'])
-    # Старые сессии содержали оценку числа верных из 12, включая пропуски.
-    if 'estimate' in df:
-        estimates = df[df.block.eq(1) & df.estimate.notna()].set_index('participant_code').estimate
-        totals = answers[answers.block.eq(1)].groupby('participant_code').confidence.sum()
-        difference = (totals.reindex(estimates.index, fill_value=0) / 100 - estimates).mean()
-        if pd.notna(difference):
-            lines.extend(['', f'Первый блок, архивные сессии: сумма вероятностей минус оценка числа верных '
-                          f'в среднем {difference:.2f} вопроса.'])
-    page = results_page(synthetic, len(participants), df.participant_code.nunique(), answers,
-                        results, adjusted, samples, diagnostics, replay_text)
-    (out / 'session-results.tex').write_text(page + '\n', encoding='utf-8')
-    plot_calibration(df, out / 'calibration.png')
-    plot_right_wrong(df, out / 'right_wrong.png')
-    plot_price(answers, out / 'confidence_80.pdf', synthetic)
-    result = '\n'.join(lines)
-    (out / 'results.md').write_text(result + '\n', encoding='utf-8')
+    h1.to_csv(out / 'h1_participants.csv', index=False)
+    h2.to_csv(out / 'h2_participants.csv', index=False)
+    pairs.to_csv(out / 'withdrawal_participants.csv', index=False)
+    result = '\n'.join(labels) + '\n'
+    (out / 'results.md').write_text(result, encoding='utf-8')
     return result
 
 
 if __name__ == '__main__':
-    parser = argparse.ArgumentParser()
+    parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('export', type=Path)
+    parser.add_argument('--session')
     parser.add_argument('--out', type=Path, default=Path('results'))
-    parser.add_argument('--session', help='Код отдельной сессии из Custom export')
-    parser.add_argument('--pdf', action='store_true', help='Собрать PDF через XeLaTeX')
     args = parser.parse_args()
-    data = load(args.export, args.session)
-    if data.session_code.nunique() > 1 and not args.session:
-        print('В отчёт войдут несколько сессий. Для выбора одной используйте --session КОД.', file=sys.stderr)
-    if data.session_code.eq('synthetic').any() and not data.session_code.eq('synthetic').all():
-        parser.error('Выберите одну сессию через --session: в файле есть демонстрационные и другие данные.')
-    print(report(data, args.out))
-    if args.pdf:
-        build_pdf(args.out)
+    try:
+        print(report(load(args.export, args.session), args.out))
+    except ValueError as error:
+        parser.error(str(error))

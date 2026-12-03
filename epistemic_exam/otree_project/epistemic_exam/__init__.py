@@ -5,12 +5,7 @@ from otree.api import *
 
 from . import logic
 
-doc = """
-Эпистемический экзамен. Участник отвечает на 36 вопросов с двумя вариантами
-ответа и указывает вероятность того, что ответ верен. Очки начисляются по
-квадратичному правилу Брайера. Половина участников получает сводку о своей
-калибровке между блоками.
-"""
+doc = """Эпистемический экзамен: сложность старта и отзыв ответов."""
 
 BANK = logic.load_bank(Path(__file__).parent / 'questions.csv')
 ACTIVE = logic.active_questions(BANK)
@@ -25,7 +20,7 @@ class C(BaseConstants):
     NUM_ROUNDS = logic.NUM_QUESTIONS
     ENDOWMENT = logic.ENDOWMENT
     TIME_PER_QUESTION = 30
-    TIME_BETWEEN_BLOCKS = 120
+    WITHDRAW_COUNT = logic.WITHDRAW_COUNT
     CONFIDENCE_LEVELS = logic.CONFIDENCE_LEVELS
 
 
@@ -35,6 +30,7 @@ COMPREHENSION = dict(
     comp_2=(-156, 'Неверно. Ответ неверный: 100 − 80² / 25 = −156.'),
     comp_3=(70, 'Неверно. В среднем выгоднее всего указывать свою настоящую вероятность.'),
     comp_4=(50, 'Неверно. При уверенности 50% очки равны 0 при любом исходе.'),
+    comp_5=(0, 'Отозванная позиция приносит 0 очков при любом исходе.'),
     comp_6=(0, 'Неверно. Выплата зависит только от ваших ответов.'),
 )
 
@@ -59,7 +55,7 @@ class Player(BasePlayer):
     correct_option = models.IntegerField()
 
     # Решение участника.
-    choice = models.IntegerField(blank=True, min=0, max=1)
+    choice = models.IntegerField(blank=True, min=1, max=2)
     confidence = models.IntegerField(blank=True, min=50, max=100)
     rt_ms = models.IntegerField(blank=True)
     blur_count = models.IntegerField(blank=True)
@@ -67,7 +63,10 @@ class Player(BasePlayer):
     # Результат вопроса.
     answered = models.IntegerField(initial=0)
     is_correct = models.IntegerField(initial=0)
-    points = models.IntegerField(initial=0)
+    raw_score = models.IntegerField(initial=0)
+    final_score = models.IntegerField(initial=0)
+    is_withdrawn = models.IntegerField(initial=0)
+    withdrawal_selection = models.StringField(blank=True)
 
     # Контрольные вопросы.
     comp_1 = models.IntegerField(
@@ -89,6 +88,11 @@ class Player(BasePlayer):
         choices=[[50, '50%'], [75, '75%'], [100, '100%']],
         widget=widgets.RadioSelect,
         label='Вы не знаете ответа и выбираете наугад. Какая уверенность гарантирует 0 очков при любом исходе?',
+    )
+    comp_5 = models.IntegerField(
+        choices=[[0, '0 очков'], [84, '84 очка'], [-156, '−156 очков']],
+        widget=widgets.RadioSelect,
+        label='Сколько очков принесёт отозванный ответ с уверенностью 80%?',
     )
     comp_6 = models.IntegerField(
         choices=[[1, 'Да'], [0, 'Нет']],
@@ -114,7 +118,7 @@ def creating_session(subsession: Subsession):
         treatments = logic.balanced_treatments(len(players), random)
         for player, treatment in zip(players, treatments):
             player.participant.treatment = treatment
-            player.participant.schedule = logic.build_schedule(ACTIVE, random)
+            player.participant.schedule = logic.build_schedule(ACTIVE, treatment, random)
     for player in subsession.get_players():
         item = player.participant.schedule[subsession.round_number - 1]
         question = BY_ID[item['q_id']]
@@ -134,17 +138,8 @@ def time_limit(player: Player):
     return player.session.config.get('time_per_question', C.TIME_PER_QUESTION)
 
 
-def is_block_end(player: Player):
-    return player.position == C.QUESTIONS_PER_BLOCK
-
-
-def block_rounds(player: Player):
-    last = player.block * C.QUESTIONS_PER_BLOCK
-    return player.in_rounds(last - C.QUESTIONS_PER_BLOCK + 1, last)
-
-
-def answered_rows(rounds):
-    return [(p.confidence, p.is_correct) for p in rounds if p.answered == 1]
+def block3_rounds(player: Player):
+    return player.in_rounds(2 * C.QUESTIONS_PER_BLOCK + 1, C.NUM_ROUNDS)
 
 
 def scoring_table():
@@ -160,7 +155,7 @@ def scoring_table():
 
 def set_final_payoff(player: Player):
     rounds = player.in_all_rounds()
-    total = C.ENDOWMENT + sum(p.points for p in rounds)
+    total = C.ENDOWMENT + sum(p.final_score for p in rounds)
     player.total_points = max(0, total)
     player.payoff = cu(player.total_points)
 
@@ -230,45 +225,55 @@ class Question(Page):
         # поэтому здесь они заменяются пустыми значениями.
         choice = player.field_maybe_none('choice')
         confidence = player.field_maybe_none('confidence')
-        if choice not in (0, 1) or confidence not in C.CONFIDENCE_LEVELS:
+        if choice not in (1, 2) or confidence not in C.CONFIDENCE_LEVELS:
             player.choice = None
             player.confidence = None
             player.answered = 0
-            player.points = 0
+            player.is_correct = 0
+            player.raw_score = player.final_score = 0
             return
         player.answered = 1
-        player.is_correct = int(choice == player.correct_option)
-        player.points = logic.score(confidence, player.is_correct == 1)
+        player.is_correct = int(choice - 1 == player.correct_option)
+        player.raw_score = player.final_score = logic.score(confidence, player.is_correct == 1)
 
 
-class BlockFeedback(Page):
-    timeout_seconds = C.TIME_BETWEEN_BLOCKS
-    timer_text = 'Следующий блок начнётся через:'
+def review_positions(value):
+    fields = (value or '').split(',')
+    allowed = {str(position) for position in range(1, C.QUESTIONS_PER_BLOCK + 1)}
+    if len(fields) == C.WITHDRAW_COUNT and len(set(fields)) == C.WITHDRAW_COUNT and set(fields) <= allowed:
+        return {int(field) for field in fields}
+    return set()
+
+
+class ReviewBlock3(Page):
+    form_model = 'player'
+    form_fields = ['withdrawal_selection']
 
     @staticmethod
     def is_displayed(player: Player):
-        return (
-            is_block_end(player)
-            and player.block < C.NUM_BLOCKS
-            and player.participant.treatment == 'feedback'
-        )
+        return player.round_number == C.NUM_ROUNDS
 
     @staticmethod
     def vars_for_template(player: Player):
-        return dict(summary=logic.summarize(answered_rows(block_rounds(player))))
-
-
-class BlockPause(Page):
-    timeout_seconds = C.TIME_BETWEEN_BLOCKS
-    timer_text = 'Следующий блок начнётся через:'
+        rows = []
+        for p in block3_rounds(player):
+            answer = 'Пропуск'
+            if p.answered:
+                answer = p.option_0 if p.choice == 1 else p.option_1
+            rows.append(dict(position=p.position, question=p.q_text, answer=answer))
+        return dict(rows=rows)
 
     @staticmethod
-    def is_displayed(player: Player):
-        return (
-            is_block_end(player)
-            and player.block < C.NUM_BLOCKS
-            and player.participant.treatment == 'control'
-        )
+    def error_message(player: Player, values):
+        if not review_positions(values['withdrawal_selection']):
+            return 'Выберите ровно три разные позиции из третьего блока.'
+
+    @staticmethod
+    def before_next_page(player: Player, timeout_happened):
+        positions = review_positions(player.withdrawal_selection)
+        for p in block3_rounds(player):
+            p.is_withdrawn = int(p.position in positions)
+            p.final_score = 0 if p.is_withdrawn else p.raw_score
 
 
 class Survey(Page):
@@ -292,14 +297,16 @@ class Results(Page):
     @staticmethod
     def vars_for_template(player: Player):
         rounds = player.in_all_rounds()
-        comparison = logic.replay(
-            answered_rows(p for p in rounds if p.block == 1),
-            answered_rows(p for p in rounds if p.block > 1),
-        )
+        comparison = logic.withdrawal_comparison([
+            (p.position, p.field_maybe_none('confidence'), p.raw_score, p.is_withdrawn)
+            for p in block3_rounds(player)
+        ])
         return dict(
             comparison=comparison,
-            summary=logic.summarize(answered_rows(rounds)),
-            question_points_signed=logic.signed(sum(p.points for p in rounds)),
+            blocks=[
+                dict(number=block, score=sum(p.final_score for p in rounds if p.block == block))
+                for block in range(1, C.NUM_BLOCKS + 1)
+            ],
             money=player.participant.payoff_plus_participation_fee(),
         )
 
@@ -308,8 +315,7 @@ page_sequence = [
     Intro,
     Comprehension,
     Question,
-    BlockFeedback,
-    BlockPause,
+    ReviewBlock3,
     Survey,
     Results,
 ]
@@ -359,12 +365,17 @@ EXPORT_HEADER = [
     'position',
     'q_id',
     'difficulty',
+    'q_text',
+    'option_a',
+    'option_b',
     'correct_option',
     'choice',
     'confidence',
     'answered',
     'is_correct',
-    'points',
+    'is_withdrawn',
+    'raw_score',
+    'final_score',
     'rt_ms',
     'blur_count',
     'comp_errors',
@@ -387,12 +398,17 @@ def custom_export(players):
             player.position,
             player.q_code,
             player.difficulty,
+            player.q_text,
+            player.option_0,
+            player.option_1,
             player.correct_option,
-            maybe('choice'),
+            player.choice - 1 if player.answered else None,
             maybe('confidence'),
             player.answered,
             player.is_correct,
-            player.points,
+            int(player.is_withdrawn),
+            player.raw_score,
+            player.final_score,
             maybe('rt_ms'),
             maybe('blur_count'),
             player.comp_errors,

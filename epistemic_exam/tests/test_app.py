@@ -27,25 +27,27 @@ def test_scoring():
 
 def test_schedule():
     active = logic.active_questions(app.BANK)
-    seen = set()
-    for seed in range(200):
-        schedule = logic.build_schedule(active, random.Random(seed))
-        assert len(schedule) == 36
-        assert len({item['q_id'] for item in schedule}) == 36
-        for block in (1, 2, 3):
-            part = [item for item in schedule if item['block'] == block]
-            assert [item['position'] for item in part] == list(range(1, 13))
-            kinds = collections.Counter(app.BY_ID[item['q_id']]['difficulty'] for item in part)
-            assert kinds == {'easy': 4, 'hard': 4, 'trick': 4}
-        seen.add((schedule[0]['q_id'], schedule[0]['correct_option']))
-    assert len(seen) > 20, 'расписание почти не меняется'
+    common = None
+    for treatment in logic.TREATMENTS:
+        for seed in range(20):
+            schedule = logic.build_schedule(active, treatment, random.Random(seed))
+            assert len(schedule) == len({item['q_id'] for item in schedule}) == 36
+            blocks = [schedule[start:start+12] for start in (0, 12, 24)]
+            for part in blocks:
+                assert [item['position'] for item in part] == list(range(1, 13))
+            pools = [{item['q_id'] for item in part} for part in blocks]
+            common = common or pools[1]
+            assert common == pools[1]
+            counts = [collections.Counter(app.BY_ID[q]['difficulty'] for q in pool) for pool in pools]
+            first, last = ('easy', 'hard') if treatment == 'easy_start' else ('hard', 'easy')
+            assert counts == [{first: 8, 'trick': 4}, {'easy': 4, 'hard': 4, 'trick': 4}, {last: 8, 'trick': 4}]
 
 
 def test_treatments():
     for n in (1, 2, 7, 24, 31):
         treatments = logic.balanced_treatments(n, random.Random(n))
         assert len(treatments) == n
-        difference = treatments.count('feedback') - treatments.count('control')
+        difference = treatments.count('easy_start') - treatments.count('hard_start')
         assert abs(difference) <= 1
 
 
@@ -54,19 +56,13 @@ def test_summary():
     summary = logic.summarize(rows)
     assert summary['correct'] == 2 and summary['n'] == 4
     assert summary['mean_conf'] == 75 and summary['accuracy'] == 50 and summary['oc'] == 25
-    assert summary['overestimated'] and not summary['underestimated']
-    assert summary['points'] == 96 - 224 + 64 + 0
     assert logic.summarize([])['n'] == 0
-    assert logic.summarize([])['gain'] == '0'
-    assert logic.recalibration_gain([(70, 1), (70, 1)]) == 72
 
 
-def test_replay_on_new_answers():
-    first = [(90, 1), (90, 0)]
-    assert logic.replay(first, [(90, 1)]) == dict(shift=-40, original=96, adjusted=0, gain=-96)
-    assert logic.replay(first, [(90, 0)])['gain'] == 224
-    assert logic.replay([], [(90, 0)]) is None
-    assert logic.replay(first, []) is None
+def test_withdrawal_comparison():
+    rows = [(1, 50, 0, False), (2, 50, 0, False), (3, 80, -156, False),
+            (4, 80, 84, True), (5, None, 0, True), (6, 90, -224, True)]
+    assert logic.withdrawal_comparison(rows) == dict(raw=-296, manual=-156, automatic=-140, overlap=0)
 
 
 def test_comprehension_answers():
@@ -93,22 +89,19 @@ def test_full_run(export_path=None):
         harness.play_participant(participant, on_render)
 
     assert seen_pages['Question'] == 24 * 36
-    feedback = sum(p.treatment == 'feedback' for p in participants)
-    assert feedback == 12
-    assert seen_pages['BlockFeedback'] == feedback * 2
-    assert seen_pages['BlockPause'] == (24 - feedback) * 2
+    assert seen_pages['ReviewBlock3'] == 24
     assert seen_pages['Results'] == 24
 
     for participant in participants:
         last = participant.players[-1]
-        points = sum(p.points for p in participant.players)
+        points = sum(p.final_score for p in participant.players)
         assert last.total_points == max(0, logic.ENDOWMENT + points)
         assert float(last.payoff) == last.total_points
         assert all(float(p.payoff) == 0 for p in participant.players[:-1])
 
     # Истечение времени: первый участник один раз не ответил.
     first = participants[0].players[12]
-    assert first.answered == 0 and first.points == 0
+    assert first.answered == 0 and first.raw_score == 0
 
     rows = harness.export_rows(participants)
     assert len(rows) == 1 + 24 * 36
@@ -130,16 +123,16 @@ def test_partial_timeout():
     # Выбран только вариант: oTree запишет нули, приложение заменит их пустыми значениями.
     timeout = harness.app_submission(page, {'choice': 1}, timeout_happened=True)
     assert harness.submit(page, player, timeout, {'choice'})
-    assert player.answered == 0 and player.points == 0
+    assert player.answered == 0 and player.raw_score == 0
     assert player.field_maybe_none('choice') is None
     assert player.field_maybe_none('confidence') is None
     # Выбрано и то и другое.
     player = participants[0].players[1]
     timeout = harness.app_submission(
-        page, {'choice': player.correct_option, 'confidence': 80}, timeout_happened=True
+        page, {'choice': player.correct_option + 1, 'confidence': 80}, timeout_happened=True
     )
     assert harness.submit(page, player, timeout, {'choice', 'confidence'})
-    assert player.answered == 1 and player.is_correct == 1 and player.points == 84
+    assert player.answered == 1 and player.is_correct == 1 and player.raw_score == 84
     # Подделанная уверенность не принимается.
     values, errors = harness.validate(page, player, {'choice': 1, 'confidence': 77})
     assert errors

@@ -1,24 +1,22 @@
 {{ block styles }}{{ include_sibling 'Styles.html' }}{{ endblock }}
 {{ block title }}Ваши результаты{{ endblock }}
 {{ block content }}
-    {{ include_sibling 'Summary.html' }}
-
-    <table class="score-table">
-        <tbody>
-            <tr><td>Начальные очки</td><td>{{ C.ENDOWMENT }}</td></tr>
-            <tr><td>Очки за вопросы</td><td>{{ question_points_signed }}</td></tr>
-            <tr><td><b>Итог</b></td><td><b>{{ player.total_points }}</b></td></tr>
-            <tr><td><b>Выплата</b></td><td><b>{{ money }}</b></td></tr>
-        </tbody>
-    </table>
-
-    {{ if comparison }}
-    <h5>Сработала бы поправка первого блока?</h5>
-    <p>По первым 12 вопросам поправка к вашей уверенности составила {{ comparison.shift }} п.п.
-    На ответах из следующих двух блоков вы заработали {{ comparison.original }} очк.
-    При той же поправке и тех же ответах получилось бы {{ comparison.adjusted }} очк.
-    Разница: {{ comparison.gain }} очк. Это расчёт для сравнения.</p>
-    {{ endif }}
-
-    <p>Спасибо за участие! Пожалуйста, не обсуждайте вопросы с теми, кто ещё не проходил эксперимент.</p>
+<p><strong>{{ player.total_points }} очков · {{ money }}</strong></p>
+<table class="score-table">
+    <tbody>
+        <tr><th scope="row">Начальные очки</th><td>{{ C.ENDOWMENT }}</td></tr>
+        {{ for block in blocks }}
+        <tr><th scope="row">Блок {{ block.number }}</th><td>{{ block.score }}</td></tr>
+        {{ endfor }}
+    </tbody>
+</table>
+<h5>Как отзыв изменил счёт в третьем блоке</h5>
+<table class="score-table">
+    <tbody>
+        <tr><th scope="row">Ваш счёт после отзыва</th><td>{{ comparison.manual }}</td></tr>
+        <tr><th scope="row">Без отзыва</th><td>{{ comparison.raw }}</td></tr>
+        <tr><th scope="row">При отзыве трёх наименее уверенных ответов</th><td>{{ comparison.automatic }}</td></tr>
+    </tbody>
+</table>
+<p>При равной уверенности для сравнения сначала берутся ответы, которые вы дали раньше. Если полных ответов меньше трёх, оставшиеся позиции занимают пропуски.</p>
 {{ endblock }}

@@ -15,8 +15,6 @@ QUESTIONS_PER_BLOCK = PER_DIFFICULTY_PER_BLOCK * len(DIFFICULTIES)
 NUM_QUESTIONS = NUM_BLOCKS * QUESTIONS_PER_BLOCK
 ENDOWMENT = 100 * NUM_QUESTIONS  # 3600 очков
 
-BANDS = ((50, 60), (65, 75), (80, 90), (95, 100))
-
 
 def score(confidence, correct):
     """Очки за вопрос: S = 100 - 400 * (y - c)^2, где c = confidence / 100."""
@@ -54,29 +52,31 @@ def active_questions(bank):
     return active
 
 
+TREATMENTS = ('easy_start', 'hard_start')
+WITHDRAW_COUNT = 3
+
+
 def balanced_treatments(n, rng):
-    """Случайно делит n участников на две группы, различающиеся не более чем на 1."""
-    treatments = ['feedback', 'control'] * (n // 2)
+    treatments = list(TREATMENTS) * (n // 2)
     if n % 2:
-        treatments.append(rng.choice(['feedback', 'control']))
+        treatments.append(rng.choice(TREATMENTS))
     rng.shuffle(treatments)
     return treatments
 
 
-def build_schedule(active, rng):
-    """Расписание одного участника.
-
-    Вопросы каждого типа случайно раздаются по блокам поровну, поэтому состав
-    блоков одинаков, а привязка конкретного вопроса к блоку случайна.
-    Порядок внутри блока и порядок вариантов тоже случайны.
-    """
-    blocks = [[] for _ in range(NUM_BLOCKS)]
-    for difficulty in DIFFICULTIES:
-        items = [q for q in active if q['difficulty'] == difficulty]
-        rng.shuffle(items)
-        for b in range(NUM_BLOCKS):
-            start = b * PER_DIFFICULTY_PER_BLOCK
-            blocks[b].extend(items[start:start + PER_DIFFICULTY_PER_BLOCK])
+def build_schedule(active, treatment, rng):
+    """Общий второй блок и комплементарные первый и третий блоки."""
+    pools = {
+        kind: sorted((q for q in active if q['difficulty'] == kind), key=lambda q: q['q_id'])
+        for kind in DIFFICULTIES
+    }
+    start, remaining = ('easy', 'hard') if treatment == 'easy_start' else ('hard', 'easy')
+    size = PER_DIFFICULTY_PER_BLOCK
+    blocks = [
+        pools[start][size:] + pools['trick'][size:2 * size],
+        [q for kind in DIFFICULTIES for q in pools[kind][:size]],
+        pools[remaining][size:] + pools['trick'][2 * size:],
+    ]
     schedule = []
     for b, items in enumerate(blocks, start=1):
         rng.shuffle(items)
@@ -92,56 +92,34 @@ def build_schedule(active, rng):
     return schedule
 
 
-def replay(first, later):
-    """Сдвиг определён первым набором, очки считаются на втором."""
-    if not first or not later:
-        return None
-    gap = sum(c - 100 * y for c, y in first) / len(first)
-    shift = -5 * round(gap / 5)
-    original = sum(score(c, y) for c, y in later)
-    adjusted = sum(score(min(100, max(50, c + shift)), y) for c, y in later)
-    return dict(shift=shift, original=original, adjusted=adjusted, gain=adjusted - original)
-
-
-def recalibration_gain(rows):
-    result = replay(rows, rows)
-    return result['gain'] if result else 0
+def withdrawal_comparison(rows):
+    """Строки: (позиция, уверенность или None, исходный балл, ручной отзыв)."""
+    raw = sum(score for _, _, score, _ in rows)
+    manual_positions = {position for position, _, _, withdrawn in rows if withdrawn}
+    # При равенстве используется исходный случайный порядок показа.
+    ranked = sorted(rows, key=lambda row: (row[1] is None, row[1] or 0, row[0]))
+    auto = ranked[:WITHDRAW_COUNT]
+    auto_positions = {position for position, _, _, _ in auto}
+    return dict(
+        raw=raw,
+        manual=raw - sum(score for position, _, score, _ in rows if position in manual_positions),
+        automatic=raw - sum(score for _, _, score, _ in auto),
+        overlap=len(auto_positions & manual_positions),
+    )
 
 
 def summarize(rows):
-    """Сводка для экранов обратной связи и анализа.
-
-    rows: список пар (уверенность в процентах, верен ли ответ) только по
-    отвеченным вопросам.
-    """
+    """Уверенность и точность по полным ответам для отчёта ведущего."""
     n = len(rows)
     correct = sum(y for _, y in rows)
     mean_conf = sum(c for c, _ in rows) / n if n else 0
     accuracy = 100 * correct / n if n else 0
-    bands = []
-    for low, high in BANDS:
-        inside = [(c, y) for c, y in rows if low <= c <= high]
-        if inside:
-            bands.append(
-                dict(
-                    label=f'{low}–{high}%',
-                    n=len(inside),
-                    stated=round(sum(c for c, _ in inside) / len(inside)),
-                    actual=round(100 * sum(y for _, y in inside) / len(inside)),
-                )
-            )
     return dict(
         n=n,
         correct=correct,
         mean_conf=round(mean_conf),
         accuracy=round(accuracy),
         oc=round(mean_conf - accuracy),
-        oc_abs=abs(round(mean_conf - accuracy)),
-        overestimated=mean_conf - accuracy >= 0.5,
-        underestimated=mean_conf - accuracy <= -0.5,
-        points=sum(score(c, y) for c, y in rows),
-        gain=signed(recalibration_gain(rows)),
-        bands=bands,
     )
 
 

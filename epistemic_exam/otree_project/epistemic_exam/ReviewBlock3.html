@@ -1,0 +1,39 @@
+{{ block styles }}{{ include_sibling 'Styles.html' }}{{ endblock }}
+{{ block title }}Отзовите три ответа{{ endblock }}
+{{ block content }}
+<p>Отметьте ровно три позиции. За каждую выбранную позицию будет начислено 0 очков. Пропуск уже приносит 0 очков.</p>
+<div class="table-responsive">
+    <table class="table align-middle">
+        <thead><tr><th scope="col">Отозвать</th><th scope="col">Вопрос</th><th scope="col">Ваш ответ</th></tr></thead>
+        <tbody>
+        {{ for row in rows }}
+        <tr>
+            <td><input type="checkbox" class="form-check-input" data-position="{{ row.position }}" aria-label="Отозвать вопрос {{ row.position }}"></td>
+            <th scope="row">{{ row.position }}. {{ row.question }}</th>
+            <td>{{ row.answer }}</td>
+        </tr>
+        {{ endfor }}
+        </tbody>
+    </table>
+</div>
+<input type="hidden" name="withdrawal_selection" id="withdrawal-selection">
+<p id="withdrawal-count" role="status">Выбрано 0 из {{ C.WITHDRAW_COUNT }}.</p>
+<button type="submit" id="review-next" class="btn btn-primary" disabled>Подтвердить отзыв</button>
+{{ endblock }}
+{{ block scripts }}
+<script>
+    const boxes = Array.from(document.querySelectorAll('[data-position]'));
+    const selection = document.getElementById('withdrawal-selection');
+    const next = document.getElementById('review-next');
+    const limit = {{ C.WITHDRAW_COUNT }};
+    function updateReview() {
+        const checked = boxes.filter(box => box.checked);
+        selection.value = checked.map(box => box.dataset.position).join(',');
+        document.getElementById('withdrawal-count').textContent = 'Выбрано ' + checked.length + ' из ' + limit + '.';
+        next.disabled = checked.length !== limit;
+        boxes.forEach(box => { box.disabled = checked.length >= limit && !box.checked; });
+    }
+    boxes.forEach(box => box.addEventListener('change', updateReview));
+    updateReview();
+</script>
+{{ endblock }}

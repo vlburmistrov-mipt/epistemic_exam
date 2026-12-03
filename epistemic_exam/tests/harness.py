@@ -178,7 +178,7 @@ def validate(page, player, post):
             allowed = [c[0] if isinstance(c, (list, tuple)) else c for c in choices]
             if value not in allowed:
                 errors[name] = 'нет такого варианта'
-        else:
+        elif isinstance(value, int):
             low = props.get('min', 0)
             high = props.get('max')
             if value < low or (high is not None and value > high):

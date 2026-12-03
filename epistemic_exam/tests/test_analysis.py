@@ -1,4 +1,4 @@
-"""Проверки показателей до и после сводки. Запуск: python tests/test_analysis.py."""
+"""Проверки показателей общего блока и статистических тестов. Запуск: python tests/test_analysis.py."""
 import sys
 from pathlib import Path
 
@@ -10,23 +10,19 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'analysis'))
 import analyze
 
 
-def test_period_and_direction():
-    rows = [
-        ('a', 'feedback', 1, 'easy', 80, 1, 1),
-        ('a', 'feedback', 1, 'hard', 60, 0, 1),
-        ('a', 'feedback', 1, 'trick', 100, 0, 1),
-        ('a', 'feedback', 2, 'easy', 60, 1, 1),
-        ('a', 'feedback', 3, 'hard', 0, 0, 0),
-        ('b', 'control', 2, 'hard', 80, 1, 1),
-    ]
-    frame = pd.DataFrame(rows, columns=['participant_code', 'treatment', 'block', 'difficulty',
-                                       'confidence', 'is_correct', 'answered'])
-    samples = analyze.primary_statistics(frame)
-    assert samples['H1'][0].tolist() == [20]
-    assert samples['H2'][0].tolist() == [80]
-    assert [s.tolist() for s in samples['H3']] == [[40], [20]]
-    result, adjusted, _ = analyze.primary_tests(frame)
-    assert result['H3'][0] == 20 and np.isnan(adjusted['H3'])
+def test_common_block_metrics():
+    frame = pd.DataFrame([
+        ('s', 'a', 'easy_start', 1, 'easy', 100, 0, 1),
+        ('s', 'a', 'easy_start', 2, 'easy', 80, 1, 1),
+        ('s', 'a', 'easy_start', 2, 'hard', 60, 0, 1),
+        ('s', 'a', 'easy_start', 2, 'trick', 100, 0, 1),
+        ('s', 'a', 'easy_start', 2, 'hard', 0, 0, 0),
+    ], columns=['session_code', 'participant_code', 'treatment', 'block', 'difficulty',
+                'confidence', 'is_correct', 'answered'])
+    h1 = analyze.block2(frame, ordinary_only=True).iloc[0]
+    assert (h1.confidence, h1.accuracy, h1.oc, h1.n) == (70, 50, 20, 2)
+    assert np.isclose(h1.brier, .20)
+    assert analyze.block2(frame, ordinary_only=False).iloc[0].n == 3
 
 
 def test_mean_inference():
@@ -43,6 +39,6 @@ def test_mean_inference():
 
 
 if __name__ == '__main__':
-    test_period_and_direction()
+    test_common_block_metrics()
     test_mean_inference()
     print('Проверки анализа пройдены.')
