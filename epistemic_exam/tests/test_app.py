@@ -61,6 +61,14 @@ def test_summary():
     assert logic.recalibration_gain([(70, 1), (70, 1)]) == 72
 
 
+def test_replay_on_new_answers():
+    first = [(90, 1), (90, 0)]
+    assert logic.replay(first, [(90, 1)]) == dict(shift=-40, original=96, adjusted=0, gain=-96)
+    assert logic.replay(first, [(90, 0)])['gain'] == 224
+    assert logic.replay([], [(90, 0)]) is None
+    assert logic.replay(first, []) is None
+
+
 def test_comprehension_answers():
     # Контрольные ответы должны совпадать с правилами, а не быть записаны отдельно.
     answers = {name: answer for name, (answer, _) in app.COMPREHENSION.items()}

@@ -1,17 +1,29 @@
 """Отчёт из Custom export oTree. Одна независимая единица анализа — участник."""
 import argparse
+import sys
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
 from scipy import stats
 
+from paper_report import build_pdf, results_page
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / 'otree_project' / 'epistemic_exam'))
+import logic
+
 TYPE_NAMES = {'easy': 'Лёгкие', 'hard': 'Трудные', 'trick': 'С подвохом'}
 SERIES = ('#2a78d6', '#eb6834', '#1baf7a')
 
 
-def load(path):
-    return pd.read_csv(path)
+def load(path, session=None):
+    data = pd.read_csv(path, dtype={'session_code': str, 'participant_code': str})
+    if session is not None:
+        data = data[data.session_code.eq(session)]
+        if data.empty:
+            raise ValueError(f'Код сессии отсутствует в экспорте: {session}')
+    return data
 
 
 def primary_statistics(df):
@@ -183,6 +195,27 @@ def plot_price(answers, path, synthetic):
     plt.close(fig)
 
 
+def control_replay(answers):
+    gains = []
+    control = answers[answers.treatment.eq('control')]
+    for _, person in control.groupby('participant_code'):
+        responses = person[['confidence', 'is_correct']]
+        first = list(responses[person.block.eq(1)].itertuples(index=False, name=None))
+        later = list(responses[person.block.gt(1)].itertuples(index=False, name=None))
+        comparison = logic.replay(first, later)
+        if comparison:
+            gains.append(comparison['gain'])
+    if not gains:
+        return 'В контроле нет участников с полными ответами в обоих периодах.'
+    better = sum(g > 0 for g in gains)
+    worse = sum(g < 0 for g in gains)
+    tied = len(gains) - better - worse
+    mean = f'{np.mean(gains):+.1f}'.replace('.', ',')
+    return (f'В контроле поправка первого блока дала бы больше очков у {better} из {len(gains)} '
+            f'участников, меньше у {worse}, столько же у {tied}. '
+            f'Среднее изменение за блоки 2 и 3 составило {mean} очка на человека.')
+
+
 def report(data, out):
     out.mkdir(parents=True, exist_ok=True)
     finished = data.loc[data.total_points.notna(), 'participant_code']
@@ -237,6 +270,9 @@ def report(data, out):
         answers=('is_correct', 'size'), accuracy=('is_correct', 'mean'), confidence=('confidence', 'mean'))
     items['accuracy'] *= 100
     items.round(2).to_csv(out / 'items.csv')
+    replay_text = control_replay(answers)
+    lines.extend(['', '## Поправка первого блока на новых вопросах', '',
+                  replay_text, 'Разведочный пересчёт при фиксированных ответах.'])
     # Старые сессии содержали оценку числа верных из 12, включая пропуски.
     if 'estimate' in df:
         estimates = df[df.block.eq(1) & df.estimate.notna()].set_index('participant_code').estimate
@@ -245,6 +281,9 @@ def report(data, out):
         if pd.notna(difference):
             lines.extend(['', f'Первый блок, архивные сессии: сумма вероятностей минус оценка числа верных '
                           f'в среднем {difference:.2f} вопроса.'])
+    page = results_page(synthetic, len(participants), df.participant_code.nunique(), answers,
+                        results, adjusted, samples, diagnostics, replay_text)
+    (out / 'session-results.tex').write_text(page + '\n', encoding='utf-8')
     plot_calibration(df, out / 'calibration.png')
     plot_right_wrong(df, out / 'right_wrong.png')
     plot_price(answers, out / 'confidence_80.pdf', synthetic)
@@ -257,5 +296,14 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     parser.add_argument('export', type=Path)
     parser.add_argument('--out', type=Path, default=Path('results'))
+    parser.add_argument('--session', help='Код отдельной сессии из Custom export')
+    parser.add_argument('--pdf', action='store_true', help='Собрать PDF через XeLaTeX')
     args = parser.parse_args()
-    print(report(load(args.export), args.out))
+    data = load(args.export, args.session)
+    if data.session_code.nunique() > 1 and not args.session:
+        print('В отчёт войдут несколько сессий. Для выбора одной используйте --session КОД.', file=sys.stderr)
+    if data.session_code.eq('synthetic').any() and not data.session_code.eq('synthetic').all():
+        parser.error('Выберите одну сессию через --session: в файле есть демонстрационные и другие данные.')
+    print(report(data, args.out))
+    if args.pdf:
+        build_pdf(args.out)

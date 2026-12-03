@@ -292,7 +292,12 @@ class Results(Page):
     @staticmethod
     def vars_for_template(player: Player):
         rounds = player.in_all_rounds()
+        comparison = logic.replay(
+            answered_rows(p for p in rounds if p.block == 1),
+            answered_rows(p for p in rounds if p.block > 1),
+        )
         return dict(
+            comparison=comparison,
             summary=logic.summarize(answered_rows(rounds)),
             question_points_signed=logic.signed(sum(p.points for p in rounds)),
             money=player.participant.payoff_plus_participation_fee(),

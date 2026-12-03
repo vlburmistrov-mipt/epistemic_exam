@@ -92,24 +92,20 @@ def build_schedule(active, rng):
     return schedule
 
 
+def replay(first, later):
+    """Сдвиг определён первым набором, очки считаются на втором."""
+    if not first or not later:
+        return None
+    gap = sum(c - 100 * y for c, y in first) / len(first)
+    shift = -5 * round(gap / 5)
+    original = sum(score(c, y) for c, y in later)
+    adjusted = sum(score(min(100, max(50, c + shift)), y) for c, y in later)
+    return dict(shift=shift, original=original, adjusted=adjusted, gain=adjusted - original)
+
+
 def recalibration_gain(rows):
-    """Сколько очков дал бы сдвиг всех оценок на величину завышения (OC).
-
-    rows: список пар (уверенность в процентах, верен ли ответ).
-    Без ограничения шкалы выигрыш равен 400 * OC^2 на вопрос; здесь сдвинутая
-    уверенность обрезается до [50, 100], поэтому считаем напрямую.
-    """
-    if not rows:
-        return 0
-    mean_conf = sum(c for c, _ in rows) / len(rows)
-    accuracy = 100 * sum(y for _, y in rows) / len(rows)
-    delta = mean_conf - accuracy
-
-    # Один и тот же сдвиг для всех ответов с шагом реальной шкалы.
-    shift = 5 * round(delta / 5)
-    return sum(
-        score(min(100, max(50, c - shift)), y) - score(c, y) for c, y in rows
-    )
+    result = replay(rows, rows)
+    return result['gain'] if result else 0
 
 
 def summarize(rows):
