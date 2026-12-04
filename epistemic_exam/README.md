@@ -4,59 +4,25 @@
 
 36 вопросов. Лёгкий и трудный старт сменяются общим блоком. После третьего блока участники отзывают три позиции, прежде чем увидят результаты.
 
-## Подготовка на Linux или macOS
+## Запуск на Linux, macOS и Windows
 
-Откройте терминал в корне проекта, где лежит этот README. Для новой установки используйте Python 3.11. На Debian и Ubuntu при ошибке создания окружения может понадобиться пакет `python3-venv` для установленного системного Python.
+Из корня проекта:
 
-~~~bash
-python3 -m venv .venv
-source .venv/bin/activate
-python -m pip install -r otree_project/requirements.txt
-
-run_dir="$(mktemp -d /tmp/epistemic-exam.XXXXXX)"
-cp -R otree_project/_static otree_project/_templates otree_project/epistemic_exam otree_project/settings.py "$run_dir/"
-echo "$run_dir"
-cd "$run_dir"
-~~~
-
-## Подготовка на Windows
-
-Откройте PowerShell в корне проекта. Команда `py -3.11` использует установленный Python 3.11. Если в вашей установке команда называется `python`, проверьте версию через `python --version` и используйте `python -m venv .venv` вместо первой строки.
-
-~~~powershell
-py -3.11 -m venv .venv
-$env:Path = "$(Resolve-Path .venv/Scripts);$env:Path"
-python -m pip install -r otree_project/requirements.txt
-
-$runDir = Join-Path ([System.IO.Path]::GetTempPath()) ("epistemic-exam-" + [guid]::NewGuid().ToString("N"))
-New-Item -ItemType Directory -Path $runDir | Out-Null
-Copy-Item -Path otree_project/_static, otree_project/_templates, otree_project/epistemic_exam, otree_project/settings.py -Destination $runDir -Recurse
-Write-Output $runDir
-Set-Location $runDir
-~~~
-
-Подготовка создаёт отдельную папку для пробы со своей базой. Сохраните напечатанный путь, если хотите вернуться к этим сессиям.
-
-## Проверка и пробный запуск
-
-В чистой папке запустите шесть ботов. При успехе oTree напечатает `Bots completed session`.
-
-~~~bash
+~~~text
+cd otree_project
 otree test epistemic_exam 6
 otree devserver 127.0.0.1:8000
 ~~~
 
-Откройте [localhost:8000](http://localhost:8000). В разделе **Demo** выберите «Эпистемический экзамен» и откройте ссылку участника. Проверьте весь путь:
+Если команда `otree` недоступна, один раз установите зависимости из папки `otree_project`: `python -m pip install -r requirements.txt`. Если oTree уже установлен в виртуальном окружении, используйте это окружение.
 
-1. Пройдите контрольные вопросы. Оставьте один вопрос без ответа до конца таймера и убедитесь, что открылся следующий вопрос.
-2. После 36-го вопроса проверьте экран отзыва. Кнопка подтверждения должна стать доступна, когда отмечены ровно три позиции.
-3. На экране результатов проверьте очки по блокам, сравнение способов отзыва и итоговую выплату.
+Первая команда проверяет проект шестью ботами. Успешный прогон заканчивается строкой `Bots completed session`. Для обычного запуска достаточно `otree devserver 127.0.0.1:8000`.
 
-Для групповой пробы откройте **Sessions → Create new session → Эпистемический экзамен** и создайте сессию на несколько участников. Адрес `127.0.0.1` доступен с этого компьютера. Чтобы остановить сервер, нажмите `Ctrl+C`. Для повторного запуска той же пробы откройте напечатанную папку и снова выполните `otree devserver 127.0.0.1:8000` после подключения окружения командой для своей системы.
+Откройте [localhost:8000](http://localhost:8000) и выберите **Demo → Эпистемический экзамен**. После 36-го вопроса отметьте три позиции и проверьте итоговые очки. Для групповой пробы используйте **Sessions → Create new session**. Остановка сервера — `Ctrl+C`.
 
 ## Анализ новой сессии
 
-Скачайте **Data → Custom export → epistemic_exam**. В новом окне Терминала вернитесь в корень проекта, подключите окружение командой для своей системы из раздела подготовки и подставьте путь к скачанному CSV:
+Скачайте **Data → Custom export → epistemic_exam**. Из корня проекта подставьте путь к скачанному CSV:
 
 ~~~bash
 python -m pip install -r analysis/requirements.txt
