@@ -83,8 +83,6 @@ def simulate_export(n, seed, effect=1.0, start_effect=5.0):
                     answered=1,
                     is_correct=correct,
                     raw_score=points,
-                    final_score=points,
-                    is_withdrawn=0,
                     rt_ms=int(rng.integers(3000, 25000)),
                     blur_count=0,
                     comp_errors=0,
@@ -92,17 +90,12 @@ def simulate_export(n, seed, effect=1.0, start_effect=5.0):
                     total_points=None,
                 )
             )
-        # Игрушечное поведение: отзыв трёх случайных позиций.
-        for row in py_rng.sample(participant_rows[-logic.QUESTIONS_PER_BLOCK:], logic.WITHDRAW_COUNT):
-            row['is_withdrawn'] = 1
-            total -= row['raw_score']
-            row['final_score'] = 0
         participant_rows[-1]['total_points'] = max(0, total)
         rows.extend(participant_rows)
     return pd.DataFrame(rows)
 
 
 if __name__ == '__main__':
-    out = Path(sys.argv[1]) if len(sys.argv) > 1 else Path('synthetic_withdrawal.csv')
+    out = Path(sys.argv[1]) if len(sys.argv) > 1 else Path('synthetic_exam.csv')
     simulate_export(n=30, seed=2026).to_csv(out, index=False)
     print(f'Синтетические данные записаны в {out}')

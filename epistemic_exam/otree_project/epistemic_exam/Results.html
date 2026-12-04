@@ -10,13 +10,4 @@
         {{ endfor }}
     </tbody>
 </table>
-<h5>Как отзыв изменил счёт в третьем блоке</h5>
-<table class="score-table">
-    <tbody>
-        <tr><th scope="row">Ваш счёт после отзыва</th><td>{{ comparison.manual }}</td></tr>
-        <tr><th scope="row">Без отзыва</th><td>{{ comparison.raw }}</td></tr>
-        <tr><th scope="row">При отзыве трёх наименее уверенных ответов</th><td>{{ comparison.automatic }}</td></tr>
-    </tbody>
-</table>
-<p>При равной уверенности для сравнения сначала берутся ответы, которые вы дали раньше. Если полных ответов меньше трёх, оставшиеся позиции занимают пропуски.</p>
 {{ endblock }}

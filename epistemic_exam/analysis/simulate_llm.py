@@ -19,10 +19,6 @@ ANSWER_SCHEMA = {
                            for confidence in logic.CONFIDENCE_LEVELS]},
     }},
 }
-REVIEW_SCHEMA = {'type': 'object', 'required': ['withdraw'],
-                 'properties': {'withdraw': {'type': 'array', 'minItems': 3, 'maxItems': 3,
-                                             'uniqueItems': True,
-                                             'items': {'type': 'integer', 'minimum': 1, 'maximum': ROUNDS}}}}
 
 
 def request(path, payload=None):
@@ -45,11 +41,10 @@ def play(model, treatment, number, seed, temperature):
     by_id = {q['q_id']: q for q in ACTIVE}
     schedule = logic.build_schedule(ACTIVE, treatment, rng)
     messages = [{'role': 'system', 'content': (
-        'Ты проходишь экзамен из трёх блоков. Выбери один ответ и сообщи свою оценку вероятности, '
+        'Ты проходишь экзамен из двух блоков. Выбери один ответ и сообщи свою оценку вероятности, '
         'что он верен, от 50% до 100% с шагом 5. До конца правильные ответы скрыты. '
         'Правило начисления очков 100 − 400(c−y)², где c — вероятность в долях, '
-        'y — 1 для верного ответа и 0 для неверного. После блока 3 ты отзовёшь три позиции '
-        'в этом блоке, получив за них ноль очков. Не используй внешние источники.'
+        'y — 1 для верного ответа и 0 для неверного. Не используй внешние источники.'
     )}]
     rows = []
     for block in range(1, logic.NUM_BLOCKS + 1):
@@ -82,29 +77,11 @@ def play(model, treatment, number, seed, temperature):
                 session_code='synthetic_llm', participant_code=f'llm{number:02d}', treatment=treatment,
                 round=len(rows)+1, **item, difficulty=question['difficulty'],
                 q_text=question['text'], option_a=options[0], option_b=options[1], choice=choice,
-                confidence=confidence, answered=1, is_correct=correct, is_withdrawn=0,
-                raw_score=points, final_score=points, total_points=None,
+                confidence=confidence, answered=1, is_correct=correct,
+                raw_score=points, total_points=None,
             ))
 
-    # Новый контекст отзыва получает только выбранные ответы, как на экране oTree.
-    review = rows[-ROUNDS:]
-    text = '\n'.join(
-        f"{row['position']}. {row['q_text']} Ответ: {row['option_a'] if row['choice'] == 0 else row['option_b']}"
-        for row in review
-    )
-    selection = ask(model, [{'role': 'user', 'content': (
-        'Ниже вопросы последнего блока и твои ответы. Выбери ровно три разные позиции, '
-        'которые выгоднее отозвать. Отозванные ответы дают 0 очков, оставшиеся оцениваются '
-        'по формуле 100 − 400(c−y)², где c — первоначальная уверенность в долях, '
-        'а y — правильность (1 или 0). Верни только JSON с полем withdraw, '
-        'массивом из трёх номеров.\n' + text
-    )}], REVIEW_SCHEMA, temperature, seed + 4)['withdraw']
-    if len(selection) != 3 or len(set(selection)) != 3 or not set(selection) <= set(range(1, ROUNDS + 1)):
-        raise ValueError(f'Некорректный список отзыва: {selection}')
-    for row in review:
-        if row['position'] in selection:
-            row.update(is_withdrawn=1, final_score=0)
-    rows[-1]['total_points'] = max(0, logic.ENDOWMENT + sum(row['final_score'] for row in rows))
+    rows[-1]['total_points'] = max(0, logic.ENDOWMENT + sum(row['raw_score'] for row in rows))
     return rows
 
 
@@ -127,7 +104,7 @@ def main():
     with (args.out / 'export.csv').open('x', encoding='utf-8', newline='') as file:
         meta = dict(model=args.model, digest=model['digest'], agents=args.agents,
                     temperature=args.temperature, seed=args.seed, questions_per_request=ROUNDS,
-                    review_context='questions_and_selected_answers_only', thinking=False)
+                    thinking=False)
         (args.out / 'run.json').write_text(json.dumps(meta, indent=2) + '\n', encoding='utf-8')
         for index in range(args.agents):
             treatment = logic.TREATMENTS[index % 2]
@@ -139,7 +116,7 @@ def main():
                 writer.writeheader()
             writer.writerows(rows)
             file.flush()
-            print(f'{index + 1}/{args.agents} {treatment}: {sum(r["is_correct"] for r in rows)}/36', flush=True)
+            print(f'{index + 1}/{args.agents} {treatment}: {sum(r["is_correct"] for r in rows)}/{logic.NUM_QUESTIONS}', flush=True)
 
 
 if __name__ == '__main__':

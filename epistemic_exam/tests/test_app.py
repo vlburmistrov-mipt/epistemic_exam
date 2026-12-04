@@ -31,16 +31,16 @@ def test_schedule():
     for treatment in logic.TREATMENTS:
         for seed in range(20):
             schedule = logic.build_schedule(active, treatment, random.Random(seed))
-            assert len(schedule) == len({item['q_id'] for item in schedule}) == 36
-            blocks = [schedule[start:start+12] for start in (0, 12, 24)]
+            assert len(schedule) == len({item['q_id'] for item in schedule}) == logic.NUM_QUESTIONS
+            blocks = [schedule[start:start+12] for start in (0, 12)]
             for part in blocks:
                 assert [item['position'] for item in part] == list(range(1, 13))
             pools = [{item['q_id'] for item in part} for part in blocks]
             common = common or pools[1]
             assert common == pools[1]
             counts = [collections.Counter(app.BY_ID[q]['difficulty'] for q in pool) for pool in pools]
-            first, last = ('easy', 'hard') if treatment == 'easy_start' else ('hard', 'easy')
-            assert counts == [{first: 8, 'trick': 4}, {'easy': 4, 'hard': 4, 'trick': 4}, {last: 8, 'trick': 4}]
+            first = 'easy' if treatment == 'easy_start' else 'hard'
+            assert counts == [{first: 8, 'trick': 4}, {'easy': 4, 'hard': 4, 'trick': 4}]
 
 
 def test_treatments():
@@ -57,12 +57,6 @@ def test_summary():
     assert summary['correct'] == 2 and summary['n'] == 4
     assert summary['mean_conf'] == 75 and summary['accuracy'] == 50 and summary['oc'] == 25
     assert logic.summarize([])['n'] == 0
-
-
-def test_withdrawal_comparison():
-    rows = [(1, 50, 0, False), (2, 50, 0, False), (3, 80, -156, False),
-            (4, 80, 84, True), (5, None, 0, True), (6, 90, -224, True)]
-    assert logic.withdrawal_comparison(rows) == dict(raw=-296, manual=-156, automatic=-140, overlap=0)
 
 
 def test_comprehension_answers():
@@ -88,13 +82,12 @@ def test_full_run(export_path=None):
     for participant in participants:
         harness.play_participant(participant, on_render)
 
-    assert seen_pages['Question'] == 24 * 36
-    assert seen_pages['ReviewBlock3'] == 24
+    assert seen_pages['Question'] == 24 * logic.NUM_QUESTIONS
     assert seen_pages['Results'] == 24
 
     for participant in participants:
         last = participant.players[-1]
-        points = sum(p.final_score for p in participant.players)
+        points = sum(p.raw_score for p in participant.players)
         assert last.total_points == max(0, logic.ENDOWMENT + points)
         assert float(last.payoff) == last.total_points
         assert all(float(p.payoff) == 0 for p in participant.players[:-1])
@@ -104,12 +97,12 @@ def test_full_run(export_path=None):
     assert first.answered == 0 and first.raw_score == 0
 
     rows = harness.export_rows(participants)
-    assert len(rows) == 1 + 24 * 36
+    assert len(rows) == 1 + 24 * logic.NUM_QUESTIONS
     assert len({len(row) for row in rows}) == 1
 
     report = app.vars_for_admin_report(session.subsessions[0])
     assert report['finished'] == 24
-    assert sum(row['n'] for row in report['table']) == 24 * 36 - 1
+    assert sum(row['n'] for row in report['table']) == 24 * logic.NUM_QUESTIONS - 1
 
     if export_path:
         harness.write_export(participants, export_path)

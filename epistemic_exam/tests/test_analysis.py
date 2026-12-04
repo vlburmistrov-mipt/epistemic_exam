@@ -25,6 +25,23 @@ def test_common_block_metrics():
     assert analyze.block2(frame, ordinary_only=False).iloc[0].n == 3
 
 
+def test_h3_uses_paired_outcomes():
+    frame = pd.DataFrame([
+        ('s', 'a', 'easy_start', 2, 80, 1, 1),
+        ('s', 'a', 'easy_start', 2, 100, 1, 1),
+        ('s', 'a', 'easy_start', 2, 60, 0, 1),
+        ('s', 'a', 'easy_start', 2, None, 0, 0),
+        ('s', 'a', 'easy_start', 1, 95, 0, 1),
+        ('s', 'b', 'hard_start', 2, 100, 1, 1),
+        ('s', 'c', 'hard_start', 2, 85, 0, 1),
+    ], columns=['session_code', 'participant_code', 'treatment', 'block',
+                'confidence', 'is_correct', 'answered'])
+    result = analyze.confidence_by_correctness(frame)
+    assert result.participant_code.tolist() == ['a']
+    row = result.iloc[0]
+    assert (row.n_correct, row.n_incorrect, row.confidence_gap) == (2, 1, 30)
+
+
 def test_mean_inference():
     a = pd.Series([11., 4., 9., 3.])
     b = pd.Series([22., 9., 11.])
@@ -40,5 +57,6 @@ def test_mean_inference():
 
 if __name__ == '__main__':
     test_common_block_metrics()
+    test_h3_uses_paired_outcomes()
     test_mean_inference()
     print('Проверки анализа пройдены.')

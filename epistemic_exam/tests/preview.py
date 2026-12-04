@@ -59,7 +59,7 @@ def main():
         assert int(page.locator('#f-rt').input_value()) >= 0
         page.locator('.conf[data-value="50"]').click()
         assert page.locator('#gain').inner_text() == '0'
-        assert page.locator('#loss').inner_text() == '1'
+        assert page.locator('#loss').inner_text() == '0'
         page.locator('.conf[data-value="100"]').click()
         assert page.locator('#gain').inner_text() == '+100'
         assert page.locator('#loss').inner_text() == '−300'
@@ -69,7 +69,7 @@ def main():
         page.screenshot(path=str(out / 'Question_filled.png'), full_page=True)
 
         phone = browser.new_page(viewport={'width': 390, 'height': 800}, device_scale_factor=1)
-        for name in ('Question', 'ReviewBlock3', 'Results'):
+        for name in ('Question', 'Results'):
             phone.goto(f'file://{out}/{name}.html')
             width = phone.evaluate('document.documentElement.scrollWidth')
             assert width <= 390, f'{name}: горизонтальная прокрутка на телефоне ({width}px)'

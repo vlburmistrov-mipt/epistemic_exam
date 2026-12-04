@@ -13,12 +13,11 @@ from . import (
     Comprehension,
     Intro,
     Question,
-    ReviewBlock3,
     Survey,
     logic,
 )
 
-RIGHT_ANSWERS = dict(comp_1=84, comp_2=-156, comp_3=70, comp_4=50, comp_5=0, comp_6=0)
+RIGHT_ANSWERS = dict(comp_1=84, comp_2=-156, comp_3=70, comp_4=50, comp_6=0)
 # Вероятность верного ответа по типам вопросов.
 ACCURACY = dict(easy=0.85, hard=0.6, trick=0.35)
 # Базовая уверенность по типам вопросов для трёх типов поведения.
@@ -62,15 +61,8 @@ class PlayerBot(Bot):
             expect(self.player.raw_score, logic.score(confidence, is_right))
 
         if self.round_number == C.NUM_ROUNDS:
-            yield SubmissionMustFail(ReviewBlock3, dict(withdrawal_selection='1,1,2'))
-            yield SubmissionMustFail(ReviewBlock3, dict(withdrawal_selection='1,2'))
-            yield SubmissionMustFail(ReviewBlock3, dict(withdrawal_selection='1,2,13'))
-            yield ReviewBlock3, dict(withdrawal_selection='1,2,3')
-            for row in self.player.in_rounds(25, 36):
-                expect(row.is_withdrawn, row.position <= 3)
-                expect(row.final_score, 0 if row.position <= 3 else row.raw_score)
             yield Survey, dict(used_help=0)
             rounds = self.player.in_all_rounds()
-            total = C.ENDOWMENT + sum(p.final_score for p in rounds)
+            total = C.ENDOWMENT + sum(p.raw_score for p in rounds)
             expect(self.player.total_points, max(0, total))
             expect(self.player.payoff, max(0, total))

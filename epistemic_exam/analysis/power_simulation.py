@@ -1,9 +1,9 @@
-"""Сценарная мощность H1 и H2 при параметрах синтетического генератора."""
+"""Сценарная мощность H1–H3 при параметрах синтетического генератора."""
 import argparse
 
 import numpy as np
 
-from analyze import block2, mean_test
+from analyze import block2, confidence_by_correctness, mean_test
 from simulate import simulate_export
 
 
@@ -18,6 +18,7 @@ def run(sample_size, repetitions):
         rejected.append([
             mean_test((h1.oc,), 'greater')[3] < .05,
             mean_test((easy.confidence, hard.confidence), 'greater')[3] < .05,
+            mean_test((confidence_by_correctness(sample).confidence_gap,), 'greater')[3] < .05,
         ])
     return np.mean(rejected, axis=0)
 
@@ -29,4 +30,4 @@ if __name__ == '__main__':
     args = parser.parse_args()
     if args.size < 4 or args.reps < 1:
         parser.error('Нужны как минимум четыре участника и один повтор.')
-    print('Доля отклонений H1, H2 (уверенность):', run(args.size, args.reps))
+    print('Доля отклонений H1, H2, H3:', run(args.size, args.reps))

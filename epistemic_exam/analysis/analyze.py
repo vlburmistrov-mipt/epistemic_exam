@@ -1,4 +1,4 @@
-"""Анализ плоской выгрузки oTree для протокола с отзывом."""
+"""Анализ плоской выгрузки oTree для протокола из двух блоков."""
 import argparse
 import sys
 from pathlib import Path
@@ -13,8 +13,7 @@ import logic
 
 PERSON = ['session_code', 'participant_code']
 REQUIRED = {*PERSON, 'treatment', 'round', 'block', 'position', 'q_id', 'difficulty',
-            'answered', 'confidence', 'is_correct', 'is_withdrawn', 'raw_score',
-            'final_score', 'total_points'}
+            'answered', 'confidence', 'is_correct', 'raw_score', 'total_points'}
 
 
 def load(path, session=None):
@@ -73,21 +72,17 @@ def block2(data, ordinary_only):
     return metrics(answers, [*PERSON, 'treatment']).reset_index()
 
 
-def withdrawal_data(data):
-    comparisons = []
-    for key, answers in data[data.block.eq(3)].groupby(PERSON):
-        rows = [
-            (row.position, row.confidence if row.answered else None, row.raw_score, row.is_withdrawn)
-            for row in answers.itertuples(index=False)
-        ]
-        comparison = logic.withdrawal_comparison(rows)
-        original_total = logic.ENDOWMENT + data.loc[
-            data.session_code.eq(key[0]) & data.participant_code.eq(key[1]), 'raw_score'
-        ].sum()
-        comparisons.append(dict(zip(PERSON, key), **comparison,
-                                total_gain=max(0, original_total + comparison['manual'] - comparison['raw'])
-                                           - max(0, original_total)))
-    return pd.DataFrame(comparisons, columns=[*PERSON, 'raw', 'manual', 'automatic', 'overlap', 'total_gain'])
+def confidence_by_correctness(data):
+    """Сравнение уверенности в верных и неверных ответах одного участника."""
+    answers = data[data.block.eq(2) & data.answered.eq(1)]
+    by_outcome = answers.groupby([*PERSON, 'treatment', 'is_correct']).confidence.agg(['mean', 'size'])
+    columns = pd.MultiIndex.from_product([['mean', 'size'], [1, 0]])
+    summary = by_outcome.unstack('is_correct').reindex(columns=columns)
+    summary.columns = ['correct_confidence', 'incorrect_confidence', 'n_correct', 'n_incorrect']
+    summary = summary.dropna(subset=['correct_confidence', 'incorrect_confidence']).reset_index()
+    summary[['n_correct', 'n_incorrect']] = summary[['n_correct', 'n_incorrect']].astype(int)
+    summary['confidence_gap'] = summary.correct_confidence - summary.incorrect_confidence
+    return summary
 
 
 def report(data, out):
@@ -100,6 +95,8 @@ def report(data, out):
         raise ValueError('Выгрузка содержит повторные строки для одного раунда.')
     if data.session_code.nunique() != 1:
         raise ValueError('Для анализа выберите одну сессию через --session.')
+    if not data['round'].between(1, logic.NUM_QUESTIONS).all() or not data.block.isin([1, 2]).all():
+        raise ValueError('Анализатор рассчитан на новый протокол из 24 вопросов и двух блоков.')
     people = data.groupby(PERSON)
     joined = people.answered.max().eq(1)
     finished = people.total_points.count().eq(1)
@@ -107,11 +104,6 @@ def report(data, out):
     completed = rows[rows.finished]
     if len(completed) != logic.NUM_QUESTIONS * finished.sum():
         raise ValueError('Для завершившего участника отсутствуют строки раундов.')
-    expected_scores = completed.raw_score.where(completed.is_withdrawn.eq(0), 0)
-    if not completed.final_score.eq(expected_scores).all():
-        raise ValueError('Итоговые очки расходятся с исходными очками и отметками отзыва.')
-    if not completed[completed.block.eq(3)].groupby(PERSON).is_withdrawn.sum().eq(logic.WITHDRAW_COUNT).all():
-        raise ValueError('Для завершившего участника нужно ровно три отзыва в третьем блоке.')
     answers = rows[rows.answered.eq(1)]
     desc = metrics(answers, ['treatment', 'block', 'difficulty']).reset_index()
     assigned = people.treatment.first().to_frame().assign(started=joined, completed=finished)
@@ -154,40 +146,19 @@ def report(data, out):
                '', md_table(pd.DataFrame(comparison, columns=[
                    'Показатель', 'easy_start', 'hard_start', 'Разница', 'ДИ нижний',
                    'ДИ верхний', 'p Уэлча', 'p Манна–Уитни']).round(4)), '']
-    pairs = withdrawal_data(completed)
-    # При равномерном отзыве каждый балл остаётся с вероятностью 9/12,
-    # в том числе нулевой балл пропуска. Сравнение до отсечения выплаты.
-    retained_fraction = 1 - logic.WITHDRAW_COUNT / logic.QUESTIONS_PER_BLOCK
-    pairs['random_expected'] = retained_fraction * pairs.raw
-    pairs['manual_vs_random'] = pairs.manual - pairs.random_expected
-    pairs['automatic_vs_manual'] = pairs.automatic - pairs.manual
-    labels += ['## Отзыв в блоке 3', '',
-               f'Участников {len(pairs)}. Средние очки без отзыва {pairs.raw.mean():.2f}, '
-               f'при случайном отзыве {pairs.random_expected.mean():.2f}, '
-               f'при ручном {pairs.manual.mean():.2f}, при автоматическом {pairs.automatic.mean():.2f}.',
-               f'Изменение итоговых очков относительно отсутствия отзыва {pairs.total_gain.mean():+.2f}.', '']
-    for title, differences in (
-        ('H3. Ручной отзыв минус случайный', pairs.manual_vs_random),
-        ('H4. Автоматический отзыв минус ручной', pairs.automatic_vs_manual),
-    ):
-        effect, low, high, p = mean_test((differences,), 'greater')
-        labels.append(f'{title}. Разница {effect:+.2f} очка, 95% ДИ [{low:.2f}; {high:.2f}], '
-                      f'парный односторонний t-тест p={p:.4g}.')
-    labels += ['', f'Совпало {100 * pairs.overlap.mean() / logic.WITHDRAW_COUNT:.1f}% позиций. '
-               f'Полное совпадение у {pairs.overlap.eq(logic.WITHDRAW_COUNT).sum()} из {len(pairs)} участников.', '']
-    block3 = completed[completed.block.eq(3) & completed.answered.eq(1)]
-    by_type = block3.groupby(['treatment', 'difficulty'])
-    errors = block3[block3.is_correct.eq(0)].groupby(['treatment', 'difficulty']).is_withdrawn.agg(
-        errors='size', withdrawn_errors='sum')
-    review = by_type.is_withdrawn.agg(answers='size', withdrawn='sum').join(errors).fillna(0)
-    review['retained_errors'] = review.errors - review.withdrawn_errors
-    review['pct_errors_withdrawn'] = 100 * review.withdrawn_errors / review.errors.replace(0, np.nan)
-    labels += ['Доля отозванных ошибок рассчитана среди полных неверных ответов этого типа.', '', md_table(review.reset_index().round(2)), '',
+    h3 = confidence_by_correctness(rows)
+    estimate, low, high, p = mean_test((h3.confidence_gap,), 'greater')
+    labels += ['## H3. Уверенность в верных и неверных ответах', '',
+               f'Участников с обоими типами ответов в блоке 2: {len(h3)} из {len(h2)}.',
+               f'Средняя уверенность в верных ответах {h3.correct_confidence.mean():.2f}%, '
+               f'в неверных {h3.incorrect_confidence.mean():.2f}%. '
+               f'Разность {estimate:+.2f} п.п., 95% ДИ [{low:.2f}; {high:.2f}]. '
+               f'Односторонний парный t-тест p={p:.4g}.', '',
                'nan означает, что оценка недоступна либо тест к показателю не применяется.']
     out.mkdir(parents=True, exist_ok=True)
     h1.to_csv(out / 'h1_participants.csv', index=False)
     h2.to_csv(out / 'h2_participants.csv', index=False)
-    pairs.to_csv(out / 'withdrawal_participants.csv', index=False)
+    h3.to_csv(out / 'h3_participants.csv', index=False)
     result = '\n'.join(labels) + '\n'
     (out / 'results.md').write_text(result, encoding='utf-8')
     return result
