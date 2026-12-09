@@ -130,7 +130,8 @@ def render_form(page, player):
                     f'<label class="form-check-label">{label}</label></div>'
                 )
         else:
-            html.append(f'<input class="form-control" type="number" name="{name}" style="max-width:12rem">')
+            input_type = 'text' if type(player).__dict__[name].kind == 'str' else 'number'
+            html.append(f'<input class="form-control" type="{input_type}" name="{name}" style="max-width:12rem">')
         html.append('</div>')
     return ''.join(html)
 

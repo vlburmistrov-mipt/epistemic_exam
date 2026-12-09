@@ -91,6 +91,11 @@ def test_full_run(export_path=None):
     rows = harness.export_rows(participants)
     assert len(rows) == 1 + 24 * logic.NUM_QUESTIONS
     assert len({len(row) for row in rows}) == 1
+    round_column = rows[0].index('round')
+    name_column = rows[0].index('full_name')
+    for row in rows[1:]:
+        expected = 'Тестовый Участник' if row[round_column] == logic.NUM_QUESTIONS else None
+        assert row[name_column] == expected
 
     if export_path:
         harness.write_export(participants, export_path)
