@@ -94,7 +94,7 @@ def test_full_run(export_path=None):
     round_column = rows[0].index('round')
     name_column = rows[0].index('full_name')
     for row in rows[1:]:
-        expected = 'Тестовый Участник' if row[round_column] == logic.NUM_QUESTIONS else None
+        expected = 'Тестовый Участник' if row[round_column] == 1 else None
         assert row[name_column] == expected
 
     if export_path:
