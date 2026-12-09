@@ -1,6 +1,7 @@
 {{ block styles }}{{ include_sibling 'Styles.html' }}{{ endblock }}
 {{ block title }}Инструкция{{ endblock }}
 {{ block content }}
+    {{ formfields }}
     {{ include_sibling 'Instructions.html' }}
     {{ next_button }}
 {{ endblock }}

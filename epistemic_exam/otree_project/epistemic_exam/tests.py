@@ -34,7 +34,10 @@ class PlayerBot(Bot):
         style = STYLES[(bot_number - 1) % len(STYLES)]
 
         if self.round_number == 1:
-            yield Intro
+            if bot_number == 1:
+                yield SubmissionMustFail(Intro, dict(full_name='Тестовый'))
+            yield Intro, dict(full_name='  Тестовый  Участник  ')
+            expect(self.player.full_name, 'Тестовый Участник')
             wrong = dict(RIGHT_ANSWERS, comp_2=156)
             yield SubmissionMustFail(Comprehension, wrong)
             expect(self.player.comp_errors, 1)
@@ -61,10 +64,7 @@ class PlayerBot(Bot):
             expect(self.player.raw_score, logic.score(confidence, is_right))
 
         if self.round_number == C.NUM_ROUNDS:
-            if bot_number == 1:
-                yield SubmissionMustFail(Survey, dict(full_name='Тестовый', used_help=0))
-            yield Survey, dict(full_name='  Тестовый  Участник  ', used_help=0)
-            expect(self.player.full_name, 'Тестовый Участник')
+            yield Survey, dict(used_help=0)
             rounds = self.player.in_all_rounds()
             total = C.ENDOWMENT + sum(p.raw_score for p in rounds)
             expect(self.player.total_points, max(0, total))

@@ -91,7 +91,7 @@ class Player(BasePlayer):
     )
     comp_errors = models.IntegerField(initial=0)
 
-    # Анкета.
+    # Имя на первом экране, вопрос о подсказках перед итогом.
     full_name = models.StringField(label='Имя и фамилия', max_length=150)
     used_help = models.IntegerField(
         choices=[[0, 'Нет'], [1, 'Да']],
@@ -151,6 +151,9 @@ def set_final_payoff(player: Player):
 
 
 class Intro(Page):
+    form_model = 'player'
+    form_fields = ['full_name']
+
     @staticmethod
     def is_displayed(player: Player):
         return player.round_number == 1
@@ -163,6 +166,18 @@ class Intro(Page):
             rate=str(rate).replace('.', ','),
             time_limit=time_limit(player),
         )
+
+    @staticmethod
+    def error_message(player: Player, values):
+        name_parts = (values['full_name'] or '').split()
+        if len(name_parts) < 2 or not name_parts[0][0].isalpha():
+            return {'full_name': 'Укажите имя и фамилию.'}
+
+    @staticmethod
+    def before_next_page(player: Player, timeout_happened):
+        full_name = player.field_maybe_none('full_name')
+        if full_name:
+            player.full_name = ' '.join(full_name.split())
 
 
 class Comprehension(Page):
@@ -226,23 +241,14 @@ class Question(Page):
 
 class Survey(Page):
     form_model = 'player'
-    form_fields = ['full_name', 'used_help']
+    form_fields = ['used_help']
 
     @staticmethod
     def is_displayed(player: Player):
         return player.round_number == C.NUM_ROUNDS
 
     @staticmethod
-    def error_message(player: Player, values):
-        name_parts = (values['full_name'] or '').split()
-        if len(name_parts) < 2 or not name_parts[0][0].isalpha():
-            return {'full_name': 'Укажите имя и фамилию.'}
-
-    @staticmethod
     def before_next_page(player: Player, timeout_happened):
-        full_name = player.field_maybe_none('full_name')
-        if full_name:
-            player.full_name = ' '.join(full_name.split())
         set_final_payoff(player)
 
 
