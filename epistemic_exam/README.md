@@ -15,16 +15,7 @@ otree devserver 127.0.0.1:8000
 
 Откройте [localhost:8000](http://localhost:8000). Одиночная проба — **Demo → Эпистемический экзамен**. Групповая сессия — **Sessions → Create new session**. Остановка — `Ctrl+C`.
 
-## Анализ
-
-Скачайте CSV через **Data → Custom export → epistemic_exam**. Из корня проекта:
-
-```text
-python -m pip install -r analysis/requirements.txt
-python analysis/analyze.py "custom_export.csv" --out results
-```
-
-Если в CSV несколько сессий, добавьте `--session КОД` из столбца `session_code`. В папке `results` появятся отчёт и две таблицы по участникам.
+После сессии скачайте ответы через **Data → Custom export → epistemic_exam**.
 
 ## Пересборка PDF
 
@@ -39,6 +30,6 @@ xelatex project.tex
 
 ## Прогон Gemma
 
-Из корня проекта при запущенном Ollama с моделью `gemma4:12b`: `python analysis/simulate_llm.py --out results/gemma`.
+Из корня проекта при запущенном Ollama с моделью `gemma4:12b`: `python results_llm/simulate_llm.py --out results/gemma`.
 
 [Ответы из отчёта](results_llm/gemma4_two_blocks/export.csv) · [Параметры прогона](results_llm/gemma4_two_blocks/run.json)

@@ -51,14 +51,6 @@ def test_treatments():
         assert abs(difference) <= 1
 
 
-def test_summary():
-    rows = [(90, 1), (90, 0), (70, 1), (50, 0)]
-    summary = logic.summarize(rows)
-    assert summary['correct'] == 2 and summary['n'] == 4
-    assert summary['mean_conf'] == 75 and summary['accuracy'] == 50 and summary['oc'] == 25
-    assert logic.summarize([])['n'] == 0
-
-
 def test_comprehension_answers():
     # Контрольные ответы должны совпадать с правилами, а не быть записаны отдельно.
     answers = {name: answer for name, (answer, _) in app.COMPREHENSION.items()}
@@ -73,7 +65,7 @@ def tests_answers():
 
 
 def test_full_run(export_path=None):
-    session, participants = harness.make_session(24)
+    _, participants = harness.make_session(24)
     seen_pages = collections.Counter()
 
     def on_render(page, player, blocks, timer):
@@ -99,10 +91,6 @@ def test_full_run(export_path=None):
     rows = harness.export_rows(participants)
     assert len(rows) == 1 + 24 * logic.NUM_QUESTIONS
     assert len({len(row) for row in rows}) == 1
-
-    report = app.vars_for_admin_report(session.subsessions[0])
-    assert report['finished'] == 24
-    assert sum(row['n'] for row in report['table']) == 24 * logic.NUM_QUESTIONS - 1
 
     if export_path:
         harness.write_export(participants, export_path)
