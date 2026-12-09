@@ -1,0 +1,12 @@
+.DS_Store
+.venv/
+__pycache__/
+/otree_project/*.sqlite3
+/otree_project/*.sqlite3-*
+/paper/generated/
+/paper/*.aux
+/paper/*.log
+/paper/*.out
+/paper/*.xdv
+/paper/*.synctex.gz
+/results/

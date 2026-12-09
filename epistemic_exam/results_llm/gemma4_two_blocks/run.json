@@ -5,6 +5,5 @@
   "temperature": 0.7,
   "seed": 2026,
   "questions_per_request": 12,
-  "review_context": "questions_and_selected_answers_only",
   "thinking": false
 }

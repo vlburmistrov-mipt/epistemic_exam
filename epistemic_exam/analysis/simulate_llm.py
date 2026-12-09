@@ -3,11 +3,15 @@ import argparse
 import csv
 import json
 import random
+import sys
 from pathlib import Path
 from urllib.request import Request, urlopen
 
-from simulate import ACTIVE, logic
+APP_DIR = Path(__file__).resolve().parents[1] / 'otree_project' / 'epistemic_exam'
+sys.path.insert(0, str(APP_DIR))
+import logic
 
+ACTIVE = logic.active_questions(logic.load_bank(APP_DIR / 'questions.csv'))
 URL = 'http://127.0.0.1:11434'
 ROUNDS = logic.QUESTIONS_PER_BLOCK
 ANSWER_SCHEMA = {

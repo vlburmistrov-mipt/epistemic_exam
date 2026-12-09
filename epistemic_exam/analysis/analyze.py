@@ -72,19 +72,6 @@ def block2(data, ordinary_only):
     return metrics(answers, [*PERSON, 'treatment']).reset_index()
 
 
-def confidence_by_correctness(data):
-    """Сравнение уверенности в верных и неверных ответах одного участника."""
-    answers = data[data.block.eq(2) & data.answered.eq(1)]
-    by_outcome = answers.groupby([*PERSON, 'treatment', 'is_correct']).confidence.agg(['mean', 'size'])
-    columns = pd.MultiIndex.from_product([['mean', 'size'], [1, 0]])
-    summary = by_outcome.unstack('is_correct').reindex(columns=columns)
-    summary.columns = ['correct_confidence', 'incorrect_confidence', 'n_correct', 'n_incorrect']
-    summary = summary.dropna(subset=['correct_confidence', 'incorrect_confidence']).reset_index()
-    summary[['n_correct', 'n_incorrect']] = summary[['n_correct', 'n_incorrect']].astype(int)
-    summary['confidence_gap'] = summary.correct_confidence - summary.incorrect_confidence
-    return summary
-
-
 def report(data, out):
     missing = REQUIRED - set(data)
     if missing:
@@ -106,13 +93,19 @@ def report(data, out):
         raise ValueError('Для завершившего участника отсутствуют строки раундов.')
     answers = rows[rows.answered.eq(1)]
     desc = metrics(answers, ['treatment', 'block', 'difficulty']).reset_index()
-    assigned = people.treatment.first().to_frame().assign(started=joined, completed=finished)
+    assigned = people.treatment.first().to_frame().assign(
+        started=joined, completed=finished, answers=people.answered.sum(),
+    )
     counts = assigned.groupby('treatment').agg(assigned=('started', 'size'),
-                                               answered_any=('started', 'sum'), completed=('completed', 'sum'))
+                                               answered_any=('started', 'sum'), completed=('completed', 'sum'),
+                                               answers=('answers', 'sum'))
+    counts['answers_pct'] = (100 * counts.answers / (logic.NUM_QUESTIONS * counts.assigned)).round(2)
     labels = ['# Эпистемический экзамен', '']
     if data.session_code.str.startswith('synthetic').all():
         labels += ['Демонстрация на синтетических данных.', '']
-    labels += ['## Участие', '', md_table(counts.reset_index()), '',
+    labels += ['## Участие', '',
+               'Доля полных ответов (answers_pct) считается от всех назначенных вопросов в группе.', '',
+               md_table(counts.reset_index()), '',
                '## Ответы по блокам, группам и типам', '',
                'Уверенность и точность в процентах, OC в процентных пунктах. '
                'Таблица описывает полные ответы, взвешенные поровну.', '',
@@ -123,7 +116,8 @@ def report(data, out):
     wilcoxon = (stats.wilcoxon(h1.oc, alternative='greater').pvalue
                 if len(h1) >= 2 and h1.oc.ne(0).any() else np.nan)
     labels += ['## H1. Завышение на обычных вопросах блока 2', '',
-               f'Участников {len(h1)}. Уверенность {h1.confidence.mean():.2f}%, точность {h1.accuracy.mean():.2f}%. '
+               f'Участников {len(h1)}, полных ответов {h1.n.sum()}. '
+               f'Уверенность {h1.confidence.mean():.2f}%, точность {h1.accuracy.mean():.2f}%. '
                f'OC {estimate:+.2f} п.п., двусторонний 95% ДИ [{low:.2f}; {high:.2f}]. '
                f'Односторонний t-тест p={p:.4g}, Уилкоксон p={wilcoxon:.4g}. '
                f'Средний Brier Score {h1.brier.mean():.4f}.', '']
@@ -140,25 +134,17 @@ def report(data, out):
             rank = stats.mannwhitneyu(easy[metric], hard[metric], alternative='greater').pvalue
         comparison.append([metric, easy[metric].mean(), hard[metric].mean(), diff, low, high, welch, rank])
     labels += ['## H2. Перенос уверенности на общий блок 2', '',
-               f'Участников easy_start: {len(easy)}, hard_start: {len(hard)}.',
+               f'Участников easy_start: {len(easy)}, hard_start: {len(hard)}. '
+               f'Полных ответов: {easy.n.sum()} и {hard.n.sum()} соответственно.',
                'Разность в п.п. считается как easy_start минус hard_start. '
                'Формальные тесты относятся к уверенности. Точность и OC приводятся как описательные показатели.',
                '', md_table(pd.DataFrame(comparison, columns=[
                    'Показатель', 'easy_start', 'hard_start', 'Разница', 'ДИ нижний',
                    'ДИ верхний', 'p Уэлча', 'p Манна–Уитни']).round(4)), '']
-    h3 = confidence_by_correctness(rows)
-    estimate, low, high, p = mean_test((h3.confidence_gap,), 'greater')
-    labels += ['## H3. Уверенность в верных и неверных ответах', '',
-               f'Участников с обоими типами ответов в блоке 2: {len(h3)} из {len(h2)}.',
-               f'Средняя уверенность в верных ответах {h3.correct_confidence.mean():.2f}%, '
-               f'в неверных {h3.incorrect_confidence.mean():.2f}%. '
-               f'Разность {estimate:+.2f} п.п., 95% ДИ [{low:.2f}; {high:.2f}]. '
-               f'Односторонний парный t-тест p={p:.4g}.', '',
-               'nan означает, что оценка недоступна либо тест к показателю не применяется.']
+    labels += ['nan означает, что оценка недоступна либо тест к показателю не применяется.']
     out.mkdir(parents=True, exist_ok=True)
     h1.to_csv(out / 'h1_participants.csv', index=False)
     h2.to_csv(out / 'h2_participants.csv', index=False)
-    h3.to_csv(out / 'h3_participants.csv', index=False)
     result = '\n'.join(labels) + '\n'
     (out / 'results.md').write_text(result, encoding='utf-8')
     return result

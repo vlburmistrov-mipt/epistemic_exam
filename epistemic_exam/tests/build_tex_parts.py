@@ -1,11 +1,6 @@
-"""Инструкция и контрольные вопросы для текста проекта.
-
-Текст берётся из шаблонов приложения, поэтому участники и читатели проекта видят
-одно и то же. Запуск: python3 tests/build_tex_parts.py
-"""
+"""Генерирует приложения к отчёту из инструкции и контрольных вопросов oTree."""
 import re
 from html.parser import HTMLParser
-from pathlib import Path
 
 import harness
 from harness import app
@@ -35,10 +30,6 @@ class ToLatex(HTMLParser):
     def handle_starttag(self, tag, attrs):
         if tag == 'i':
             self.handle_data(r'\emph{')
-        elif tag == 'ol':
-            self.out.append(r'\begin{enumerate}')
-        elif tag == 'ul':
-            self.out.append(r'\begin{itemize}')
         elif tag == 'table':
             self.rows = []
         elif tag == 'tr':
@@ -53,12 +44,6 @@ class ToLatex(HTMLParser):
             self.out.append(r'\paragraph{' + self.flush() + '}')
         elif tag == 'p':
             self.out.append(self.flush() + '\n')
-        elif tag == 'li':
-            self.out.append(r'\item ' + self.flush())
-        elif tag == 'ol':
-            self.out.append(r'\end{enumerate}')
-        elif tag == 'ul':
-            self.out.append(r'\end{itemize}')
         elif tag in ('td', 'th'):
             self.row.append(tex(''.join(self.cell)).strip())
             self.cell = None
@@ -81,7 +66,7 @@ class ToLatex(HTMLParser):
 
 def main():
     OUT.mkdir(parents=True, exist_ok=True)
-    session, participants = harness.make_session(2)
+    _, participants = harness.make_session(2)
     player = participants[0].players[0]
     context = {
         'player': player,
@@ -96,16 +81,12 @@ def main():
     (OUT / 'instructions.tex').write_text('\n'.join(parser.out) + '\n', encoding='utf-8')
 
     lines = [r'\begin{enumerate}']
-    shown = {
-        'comp_3': '70\\%',
-        'comp_4': '50\\%',
-        'comp_6': 'нет',
-        'comp_1': '84',
-        'comp_2': '$-156$',
-    }
-    for name in app.COMPREHENSION:
-        label = tex(type(player).__dict__[name].props['label'])
-        lines.append(rf'\item {label} \textit{{Ответ: {shown[name]}.}}')
+    for name, (answer, _) in app.COMPREHENSION.items():
+        field = type(player).__dict__[name].props
+        label = tex(field['label'])
+        choice_labels = dict(field.get('choices') or [])
+        shown = tex(str(choice_labels[answer])) if choice_labels else rf'\({answer}\)'
+        lines.append(rf'\item {label} \textit{{Ответ: {shown}.}}')
     lines.append(r'\end{enumerate}')
     (OUT / 'comprehension.tex').write_text('\n'.join(lines) + '\n', encoding='utf-8')
     print('Инструкция и контрольные вопросы записаны в', OUT)
