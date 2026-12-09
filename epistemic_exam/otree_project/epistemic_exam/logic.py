@@ -1,7 +1,7 @@
 """Логика эксперимента без зависимости от oTree.
 
 Здесь собрано всё, что определяет выигрыш участника и расписание вопросов.
-Модуль импортируется и приложением, и скриптами анализа, поэтому правила
+Модуль импортируется и приложением, и скриптом прогона Gemma, поэтому правила
 начисления очков заданы ровно в одном месте.
 """
 import csv
@@ -89,21 +89,6 @@ def build_schedule(active, treatment, rng):
                 )
             )
     return schedule
-
-
-def summarize(rows):
-    """Уверенность и точность по полным ответам для отчёта ведущего."""
-    n = len(rows)
-    correct = sum(y for _, y in rows)
-    mean_conf = sum(c for c, _ in rows) / n if n else 0
-    accuracy = 100 * correct / n if n else 0
-    return dict(
-        n=n,
-        correct=correct,
-        mean_conf=round(mean_conf),
-        accuracy=round(accuracy),
-        oc=round(mean_conf - accuracy),
-    )
 
 
 def signed(value):

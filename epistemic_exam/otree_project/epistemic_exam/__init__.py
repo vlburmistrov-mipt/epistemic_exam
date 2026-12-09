@@ -262,41 +262,6 @@ page_sequence = [
 ]
 
 
-# ДАННЫЕ ДЛЯ ВЕДУЩЕГО И АНАЛИЗА
-
-
-def vars_for_admin_report(subsession: Subsession):
-    """Сводка на вкладке Report: её удобно показать на разборе после семинара."""
-    rows = []
-    for sub in subsession.in_all_rounds():
-        for player in sub.get_players():
-            if player.answered == 1:
-                rows.append(player)
-    table = []
-    for difficulty, name in (
-        ('easy', 'Лёгкие'),
-        ('hard', 'Трудные'),
-        ('trick', 'С подвохом'),
-    ):
-        part = [(p.confidence, p.is_correct) for p in rows if p.difficulty == difficulty]
-        summary = logic.summarize(part)
-        table.append(
-            dict(
-                name=name,
-                n=summary['n'],
-                mean_conf=summary['mean_conf'],
-                accuracy=summary['accuracy'],
-                oc=logic.signed(summary['oc']),
-            )
-        )
-    finished = sum(
-        1
-        for player in subsession.in_round(C.NUM_ROUNDS).get_players()
-        if player.field_maybe_none('total_points') is not None
-    )
-    return dict(table=table, finished=finished)
-
-
 EXPORT_HEADER = [
     'session_code',
     'participant_code',
